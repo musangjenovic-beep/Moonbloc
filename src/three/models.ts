@@ -221,6 +221,42 @@ function buildHatMesh(hat: HatType, accentColor: string): THREE.Group | null {
     );
     gem.position.set(0, 0.46, 0.33);
     g.add(gem);
+  } else if (hat === 'chef_hat') {
+    // Pleated tall white baker's toque (matching the boulanger TikTok reference!)
+    const whiteMat = new THREE.MeshStandardMaterial({ color: '#faf8f5', roughness: 0.78 });
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.34, 0.24, 18), whiteMat);
+    band.position.set(0, 0.44, 0);
+    band.castShadow = true;
+    g.add(band);
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const puff = new THREE.Mesh(new THREE.SphereGeometry(0.24, 12, 10), whiteMat);
+      puff.position.set(Math.cos(a) * 0.16, 0.66, Math.sin(a) * 0.16);
+      puff.castShadow = true;
+      g.add(puff);
+    }
+    const centerPuff = new THREE.Mesh(new THREE.SphereGeometry(0.28, 14, 12), whiteMat);
+    centerPuff.position.set(0, 0.72, 0);
+    centerPuff.castShadow = true;
+    g.add(centerPuff);
+  } else if (hat === 'bowler') {
+    // Classic formal bowler / fedora hat with satin band
+    const hatMat = new THREE.MeshStandardMaterial({ color: '#18181b', roughness: 0.55, metalness: 0.08 });
+    const ribbonMat = new THREE.MeshStandardMaterial({ color: accentColor || '#dc2626', roughness: 0.38 });
+    const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.58, 0.06, 20), hatMat);
+    brim.position.set(0, 0.36, 0);
+    brim.castShadow = true;
+    g.add(brim);
+    const ribbon = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.09, 18), ribbonMat);
+    ribbon.position.set(0, 0.43, 0);
+    g.add(ribbon);
+    const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.33, 0.35, 0.34, 18), hatMat);
+    crown.position.set(0, 0.56, 0);
+    crown.castShadow = true;
+    g.add(crown);
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(0.33, 18, 12, 0, Math.PI * 2, 0, Math.PI / 2), hatMat);
+    dome.position.set(0, 0.72, 0);
+    g.add(dome);
   }
   return g;
 }
@@ -316,6 +352,14 @@ export function createCharacterRig(config: CharacterConfig, maxAnisotropy: numbe
     config.customShirtDataUrl
   );
   const shirtMat = new THREE.MeshStandardMaterial({ map: shirtTex, roughness: 0.82, metalness: 0.02 });
+  const sleeveMat =
+    config.shirtPattern === 'vest'
+      ? new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.78 })
+      : config.shirtPattern === 'chef'
+      ? new THREE.MeshStandardMaterial({ color: '#faf8f5', roughness: 0.78 })
+      : config.shirtPattern === 'mayor' || config.shirtPattern === 'royal' || config.shirtPattern === 'suit' || config.shirtPattern === 'blazer' || config.shirtPattern === 'jacket' || config.shirtPattern === 'coat' || config.shirtPattern === 'hoodie' || config.shirtPattern === 'uniform'
+      ? new THREE.MeshStandardMaterial({ color: config.shirtColor, roughness: 0.74, metalness: 0.04 })
+      : shirtMat;
   const pantsMat = new THREE.MeshStandardMaterial({ color: config.pantsColor, roughness: 0.86, metalness: 0.02 });
   const shoeMat = new THREE.MeshStandardMaterial({ color: config.shoeColor, roughness: 0.45, metalness: 0.05 });
   const soleMat = new THREE.MeshStandardMaterial({ color: '#e5e7eb', roughness: 0.55, metalness: 0.0 });
@@ -370,6 +414,48 @@ export function createCharacterRig(config: CharacterConfig, maxAnisotropy: numbe
   torso.receiveShadow = true;
   bodyPivot.add(torso);
 
+  // 3D sculpted outfit overlays (coat hem, royal ermine collar, mayor tricolor sash)
+  if (config.shirtPattern === 'coat') {
+    const coatHem = new THREE.Mesh(
+      new RoundedBoxGeometry(0.9, 0.34, 0.52, 1, 0.04),
+      new THREE.MeshStandardMaterial({ color: config.shirtColor, roughness: 0.76 })
+    );
+    coatHem.position.set(0, 0.84, 0);
+    coatHem.castShadow = true;
+    bodyPivot.add(coatHem);
+  } else if (config.shirtPattern === 'royal') {
+    // 3D white ermine fur collar with dark spots (matching palace reference)
+    const ermineMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.9 });
+    const collarBar = new THREE.Mesh(new RoundedBoxGeometry(1.06, 0.18, 0.62, 2, 0.06), ermineMat);
+    collarBar.position.set(0, 1.84, 0);
+    collarBar.castShadow = true;
+    bodyPivot.add(collarBar);
+    const spotMat = new THREE.MeshStandardMaterial({ color: '#18181b', roughness: 0.9 });
+    for (const sx of [-0.36, -0.18, 0, 0.18, 0.36]) {
+      const spot = new THREE.Mesh(new THREE.SphereGeometry(0.032, 6, 6), spotMat);
+      spot.position.set(sx, 1.84, 0.31);
+      bodyPivot.add(spot);
+    }
+  } else if (config.shirtPattern === 'mayor') {
+    // Diagonal 3D tricolor sash + gold tassel
+    const sashGroup = new THREE.Group();
+    sashGroup.position.set(0, 1.39, 0.25);
+    sashGroup.rotation.z = 0.76;
+    const blueStripe = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.055, 0.04), new THREE.MeshStandardMaterial({ color: '#1d4ed8', roughness: 0.5 }));
+    blueStripe.position.y = 0.055;
+    const whiteStripe = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.055, 0.04), new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.5 }));
+    const redStripe = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.055, 0.04), new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.5 }));
+    redStripe.position.y = -0.055;
+    sashGroup.add(blueStripe, whiteStripe, redStripe);
+    bodyPivot.add(sashGroup);
+    const tassel = new THREE.Mesh(
+      new THREE.ConeGeometry(0.065, 0.16, 8),
+      new THREE.MeshStandardMaterial({ color: '#fbbf24', metalness: 0.85, roughness: 0.25 })
+    );
+    tassel.position.set(0.32, 0.98, 0.27);
+    bodyPivot.add(tassel);
+  }
+
   // Backpack accessory on torso
   if (config.prop === 'bag') {
     const bagMat = new THREE.MeshStandardMaterial({ color: '#f97316', roughness: 0.72 });
@@ -400,7 +486,7 @@ export function createCharacterRig(config: CharacterConfig, maxAnisotropy: numbe
   const makeArm = (xOffset: number, withProp: boolean) => {
     const armPivot = new THREE.Group();
     armPivot.position.set(xOffset, 1.76, 0);
-    const sleeve = new THREE.Mesh(new RoundedBoxGeometry(0.36, 0.66, 0.38, 2, 0.05), shirtMat);
+    const sleeve = new THREE.Mesh(new RoundedBoxGeometry(0.36, 0.66, 0.38, 2, 0.05), sleeveMat);
     sleeve.position.y = -0.26;
     sleeve.castShadow = true;
     armPivot.add(sleeve);

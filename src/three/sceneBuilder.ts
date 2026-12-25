@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import type { SceneObject, ScenePresetId } from '../types/studio';
+import type { CustomAssetPart, SceneObject, ScenePresetId } from '../types/studio';
 import type { EnvironmentRig } from './models';
 import {
   createChalkboardTexture,
@@ -601,6 +601,131 @@ export function createSpecialEnvironment(
   };
 }
 
+/** Construit un groupe 3D à partir d'une liste de pièces personnalisées (Création Studio) */
+export function buildCustomPartsGroup(
+  parts: CustomAssetPart[],
+  disposables: (THREE.Material | THREE.BufferGeometry)[]
+): { group: THREE.Group; radius: number; height: number } {
+  const group = new THREE.Group();
+  const track = <T extends THREE.Material | THREE.BufferGeometry>(item: T): T => {
+    disposables.push(item);
+    return item;
+  };
+
+  for (const part of parts) {
+    const w = Math.max(0.05, part.w);
+    const h = Math.max(0.05, part.h);
+    const d = Math.max(0.05, part.d);
+
+    let mat: THREE.MeshStandardMaterial;
+    switch (part.material) {
+      case 'wood':
+        mat = track(new THREE.MeshStandardMaterial({ color: part.color, roughness: 0.85, metalness: 0.04 }));
+        break;
+      case 'metal':
+        mat = track(new THREE.MeshStandardMaterial({ color: part.color, roughness: 0.28, metalness: 0.72 }));
+        break;
+      case 'glass':
+        mat = track(
+          new THREE.MeshStandardMaterial({
+            color: part.color,
+            roughness: 0.12,
+            metalness: 0.35,
+            transparent: true,
+            opacity: 0.72,
+          })
+        );
+        break;
+      case 'stone':
+        mat = track(new THREE.MeshStandardMaterial({ color: part.color, roughness: 0.92, metalness: 0.02 }));
+        break;
+      case 'emissive':
+        mat = track(
+          new THREE.MeshStandardMaterial({
+            color: part.color,
+            emissive: part.color,
+            emissiveIntensity: 1.15,
+            roughness: 0.35,
+          })
+        );
+        break;
+      case 'matte':
+      default:
+        mat = track(new THREE.MeshStandardMaterial({ color: part.color, roughness: 0.56, metalness: 0.08 }));
+        break;
+    }
+
+    let mesh: THREE.Mesh;
+    switch (part.shape) {
+      case 'cylinder': {
+        const isWheelLike = /roue/i.test(part.label);
+        const geo = track(new THREE.CylinderGeometry(w / 2, w / 2, h, 18));
+        mesh = new THREE.Mesh(geo, mat);
+        if (isWheelLike) {
+          mesh.rotation.z = Math.PI / 2;
+        }
+        break;
+      }
+      case 'cone': {
+        const geo = track(new THREE.ConeGeometry(Math.max(w, d) / 2, h, 16));
+        mesh = new THREE.Mesh(geo, mat);
+        break;
+      }
+      case 'sphere': {
+        const geo = track(new THREE.SphereGeometry(w / 2, 18, 14));
+        mesh = new THREE.Mesh(geo, mat);
+        mesh.scale.set(1, h / w, d / w);
+        break;
+      }
+      case 'roof_gable': {
+        const shape = new THREE.Shape();
+        shape.moveTo(-w / 2, 0);
+        shape.lineTo(w / 2, 0);
+        shape.lineTo(0, h);
+        shape.closePath();
+        const geo = track(
+          new THREE.ExtrudeGeometry(shape, { depth: d, bevelEnabled: false })
+        );
+        geo.translate(0, 0, -d / 2);
+        mesh = new THREE.Mesh(geo, mat);
+        break;
+      }
+      case 'arch': {
+        const radius = w / 2;
+        const tube = Math.min(d, h) * 0.28;
+        const geo = track(new THREE.TorusGeometry(Math.max(0.2, radius - tube), Math.max(0.08, tube), 12, 24, Math.PI));
+        mesh = new THREE.Mesh(geo, mat);
+        mesh.scale.set(1, Math.max(0.35, h / Math.max(0.2, radius)), 1);
+        break;
+      }
+      case 'box':
+      default: {
+        const bevel = Math.min(0.06, Math.min(w, h, d) * 0.14);
+        const geo = track(new RoundedBoxGeometry(w, h, d, 1, bevel));
+        mesh = new THREE.Mesh(geo, mat);
+        break;
+      }
+    }
+
+    mesh.position.set(part.x, part.y, part.z);
+    mesh.rotation.y = part.rotY;
+    mesh.castShadow = part.material !== 'glass';
+    mesh.receiveShadow = true;
+    group.add(mesh);
+  }
+
+  const box = new THREE.Box3().setFromObject(group);
+  const size = new THREE.Vector3();
+  if (!box.isEmpty()) {
+    box.getSize(size);
+  } else {
+    size.set(1.5, 1.5, 1.5);
+  }
+  const radius = Math.max(0.8, Math.hypot(size.x, size.z) * 0.55);
+  const height = Math.max(1.0, size.y);
+  return { group, radius, height };
+}
+
 /** Crée un modèle 3D plaçable et déplaçable par l'utilisateur (Modélisation de scène) */
 export function createSceneObjectRig(obj: SceneObject): SceneObjectRig {
   const root = new THREE.Group();
@@ -838,6 +963,13 @@ export function createSceneObjectRig(obj: SceneObject): SceneObjectRig {
       const jet = new THREE.Mesh(track(new THREE.ConeGeometry(0.24, 1.15, 10)), glassMat);
       jet.position.y = 1.02;
       root.add(jet);
+      break;
+    }
+    case 'custom_asset': {
+      const built = buildCustomPartsGroup(obj.customParts || [], disposables);
+      hitRadius = built.radius;
+      hitHeight = built.height;
+      root.add(built.group);
       break;
     }
     case 'crate':

@@ -1,17 +1,19 @@
 import type {
   MediaRecord,
+  SavedAssetRecord,
   SavedCharacterRecord,
   SavedTextureRecord,
   StudioProject,
 } from '../types/studio';
 
 const DB_NAME = 'kinoblok_pro_db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 const STORES = {
   projects: 'projects',
   characters: 'characters',
   textures: 'textures',
+  assets: 'assets',
   media: 'media',
 } as const;
 
@@ -35,6 +37,9 @@ function openDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(STORES.textures)) {
         db.createObjectStore(STORES.textures, { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains(STORES.assets)) {
+        db.createObjectStore(STORES.assets, { keyPath: 'id' });
       }
       if (!db.objectStoreNames.contains(STORES.media)) {
         db.createObjectStore(STORES.media, { keyPath: 'id' });
@@ -126,6 +131,20 @@ export async function saveTextureToLibrary(record: SavedTextureRecord): Promise<
 
 export async function deleteSavedTexture(id: string): Promise<void> {
   return deleteOne(STORES.textures, id);
+}
+
+// Custom Created Assets Library (Houses, Buildings, Objects)
+export async function listSavedAssets(): Promise<SavedAssetRecord[]> {
+  const items = await getAll<SavedAssetRecord>(STORES.assets);
+  return items.sort((a, b) => b.savedAt - a.savedAt);
+}
+
+export async function saveAssetToLibrary(record: SavedAssetRecord): Promise<void> {
+  return putOne(STORES.assets, record);
+}
+
+export async function deleteSavedAsset(id: string): Promise<void> {
+  return deleteOne(STORES.assets, id);
 }
 
 // Audio Media Blobs (Music & Recorded Voiceovers)

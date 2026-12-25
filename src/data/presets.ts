@@ -3,12 +3,17 @@ import type {
   AnimationType,
   CameraPresetOption,
   CharacterConfig,
+  CustomAssetCategory,
+  CustomAssetMaterial,
+  CustomAssetPart,
+  CustomAssetPartShape,
   ExpressionType,
   GlassesType,
   HairStyle,
   HatType,
   LightingMood,
   PropType,
+  SavedAssetRecord,
   SceneObject,
   SceneObjectType,
   ScenePresetId,
@@ -115,6 +120,8 @@ export const HAT_OPTIONS: { id: HatType; label: string }[] = [
   { id: 'cap', label: 'Casquette' },
   { id: 'bucket', label: 'Bob' },
   { id: 'crown', label: 'Couronne' },
+  { id: 'chef_hat', label: 'Toque de chef' },
+  { id: 'bowler', label: 'Chapeau' },
 ];
 
 export const GLASSES_OPTIONS: { id: GlassesType; label: string }[] = [
@@ -136,7 +143,17 @@ export const PATTERN_OPTIONS: { id: ShirtPattern; label: string }[] = [
   { id: 'stripes', label: 'Rayures' },
   { id: 'wax', label: 'Wax' },
   { id: 'sport', label: 'Sport' },
-  { id: 'custom', label: 'Texture perso' },
+  { id: 'suit', label: 'Costume' },
+  { id: 'blazer', label: 'Blazer' },
+  { id: 'jacket', label: 'Veste' },
+  { id: 'coat', label: 'Manteau' },
+  { id: 'vest', label: 'Gilet' },
+  { id: 'hoodie', label: 'Hoodie' },
+  { id: 'chef', label: 'Boulanger' },
+  { id: 'mayor', label: 'Maire' },
+  { id: 'royal', label: 'Roi' },
+  { id: 'uniform', label: 'Uniforme' },
+  { id: 'custom', label: 'Perso' },
 ];
 
 export const SCENE_OPTIONS: { id: ScenePresetId; label: string; desc: string }[] = [
@@ -733,5 +750,216 @@ export function createNewCharacter(index: number): CharacterConfig {
     animation: anims[index % anims.length],
     expression: 'happy',
     actionClips: [],
+  };
+}
+
+export const CUSTOM_PART_SHAPES: { id: CustomAssetPartShape; label: string }[] = [
+  { id: 'box', label: 'Bloc / Mur' },
+  { id: 'roof_gable', label: 'Toit pointu' },
+  { id: 'cylinder', label: 'Cylindre / Pilier' },
+  { id: 'cone', label: 'Cône / Flèche' },
+  { id: 'sphere', label: 'Sphère / Globe' },
+  { id: 'arch', label: 'Arche / Portail' },
+];
+
+export const CUSTOM_PART_MATERIALS: { id: CustomAssetMaterial; label: string }[] = [
+  { id: 'matte', label: 'Peinture' },
+  { id: 'wood', label: 'Bois' },
+  { id: 'stone', label: 'Pierre' },
+  { id: 'metal', label: 'Métal' },
+  { id: 'glass', label: 'Verre' },
+  { id: 'emissive', label: 'Lumineux' },
+];
+
+export const CUSTOM_ASSET_COLORS = [
+  '#f8fafc',
+  '#e2d9c5',
+  '#cbd5e1',
+  '#1e293b',
+  '#ef4444',
+  '#b45309',
+  '#f59e0b',
+  '#eab308',
+  '#22c55e',
+  '#0f766e',
+  '#0284c7',
+  '#38bdf8',
+  '#1d4ed8',
+  '#7c3aed',
+  '#ec4899',
+  '#78350f',
+];
+
+export interface AssetBlueprint {
+  id: string;
+  label: string;
+  category: CustomAssetCategory;
+  primaryColor: string;
+  desc: string;
+  parts: Omit<CustomAssetPart, 'id'>[];
+}
+
+export const ASSET_BLUEPRINTS: AssetBlueprint[] = [
+  {
+    id: 'house_classic',
+    label: 'Maison classique',
+    category: 'house',
+    primaryColor: '#e2d9c5',
+    desc: 'Murs crépis, toit en pente, porte bois, fenêtres et cheminée.',
+    parts: [
+      { label: 'Murs', shape: 'box', x: 0, y: 1.5, z: 0, w: 4.4, h: 3.0, d: 3.8, rotY: 0, color: '#e2d9c5', material: 'stone' },
+      { label: 'Toit', shape: 'roof_gable', x: 0, y: 3.0, z: 0, w: 4.85, h: 1.5, d: 4.2, rotY: 0, color: '#b45309', material: 'matte' },
+      { label: 'Cheminée', shape: 'box', x: 1.25, y: 3.9, z: -0.7, w: 0.55, h: 1.2, d: 0.55, rotY: 0, color: '#7c2d12', material: 'stone' },
+      { label: 'Porte', shape: 'box', x: 0, y: 0.9, z: 1.92, w: 0.95, h: 1.8, d: 0.14, rotY: 0, color: '#78350f', material: 'wood' },
+      { label: 'Fenêtre G', shape: 'box', x: -1.35, y: 1.7, z: 1.92, w: 0.85, h: 0.85, d: 0.12, rotY: 0, color: '#38bdf8', material: 'glass' },
+      { label: 'Fenêtre D', shape: 'box', x: 1.35, y: 1.7, z: 1.92, w: 0.85, h: 0.85, d: 0.12, rotY: 0, color: '#38bdf8', material: 'glass' },
+      { label: 'Marche', shape: 'box', x: 0, y: 0.1, z: 2.15, w: 1.4, h: 0.2, d: 0.55, rotY: 0, color: '#94a3b8', material: 'stone' },
+    ],
+  },
+  {
+    id: 'villa_modern',
+    label: 'Villa moderne',
+    category: 'house',
+    primaryColor: '#f8fafc',
+    desc: 'Deux niveaux, toit plat, balcon vitré et terrasse bois.',
+    parts: [
+      { label: 'RDC', shape: 'box', x: 0, y: 1.35, z: 0, w: 5.2, h: 2.7, d: 3.8, rotY: 0, color: '#f8fafc', material: 'stone' },
+      { label: 'Étage', shape: 'box', x: -0.6, y: 3.9, z: -0.2, w: 4.0, h: 2.4, d: 3.4, rotY: 0, color: '#e2e8f0', material: 'stone' },
+      { label: 'Dalle toit', shape: 'box', x: -0.6, y: 5.22, z: -0.1, w: 4.5, h: 0.28, d: 3.9, rotY: 0, color: '#1e293b', material: 'metal' },
+      { label: 'Baie vitrée', shape: 'box', x: -0.6, y: 1.3, z: 1.92, w: 2.8, h: 2.0, d: 0.12, rotY: 0, color: '#38bdf8', material: 'glass' },
+      { label: 'Fenêtre étage', shape: 'box', x: -0.6, y: 3.95, z: 1.52, w: 2.6, h: 1.3, d: 0.12, rotY: 0, color: '#38bdf8', material: 'glass' },
+      { label: 'Garde-corps', shape: 'box', x: 1.9, y: 3.1, z: 0.9, w: 1.2, h: 0.75, d: 1.8, rotY: 0, color: '#94a3b8', material: 'glass' },
+      { label: 'Terrasse', shape: 'box', x: 0, y: 0.1, z: 2.5, w: 5.2, h: 0.2, d: 1.4, rotY: 0, color: '#92400e', material: 'wood' },
+    ],
+  },
+  {
+    id: 'shop_front',
+    label: 'Boutique / Magasin',
+    category: 'house',
+    primaryColor: '#0284c7',
+    desc: 'Devanture colorée, auvent, vitrine et enseigne.',
+    parts: [
+      { label: 'Façade', shape: 'box', x: 0, y: 1.75, z: 0, w: 4.6, h: 3.5, d: 3.2, rotY: 0, color: '#f8fafc', material: 'stone' },
+      { label: 'Corniche', shape: 'box', x: 0, y: 3.65, z: 0, w: 4.9, h: 0.35, d: 3.5, rotY: 0, color: '#0284c7', material: 'matte' },
+      { label: 'Auvent', shape: 'box', x: 0, y: 2.35, z: 1.95, w: 4.2, h: 0.22, d: 0.95, rotY: 0, color: '#ef4444', material: 'matte' },
+      { label: 'Enseigne', shape: 'box', x: 0, y: 3.0, z: 1.68, w: 2.8, h: 0.65, d: 0.16, rotY: 0, color: '#f59e0b', material: 'emissive' },
+      { label: 'Vitrine', shape: 'box', x: -0.95, y: 1.15, z: 1.62, w: 1.9, h: 1.6, d: 0.12, rotY: 0, color: '#38bdf8', material: 'glass' },
+      { label: 'Porte', shape: 'box', x: 1.15, y: 1.0, z: 1.62, w: 0.95, h: 2.0, d: 0.14, rotY: 0, color: '#78350f', material: 'wood' },
+    ],
+  },
+  {
+    id: 'tower_block',
+    label: 'Immeuble / Tour',
+    category: 'house',
+    primaryColor: '#475569',
+    desc: 'Bâtiment à étages idéal pour composer un quartier urbain.',
+    parts: [
+      { label: 'Tour', shape: 'box', x: 0, y: 3.6, z: 0, w: 3.6, h: 7.2, d: 3.4, rotY: 0, color: '#475569', material: 'stone' },
+      { label: 'Toit', shape: 'box', x: 0, y: 7.35, z: 0, w: 3.9, h: 0.3, d: 3.7, rotY: 0, color: '#1e293b', material: 'metal' },
+      { label: 'Hall', shape: 'box', x: 0, y: 0.85, z: 1.72, w: 1.6, h: 1.7, d: 0.14, rotY: 0, color: '#38bdf8', material: 'glass' },
+      { label: 'Étage 1', shape: 'box', x: 0, y: 2.9, z: 1.72, w: 2.6, h: 0.9, d: 0.1, rotY: 0, color: '#bae6fd', material: 'glass' },
+      { label: 'Étage 2', shape: 'box', x: 0, y: 4.5, z: 1.72, w: 2.6, h: 0.9, d: 0.1, rotY: 0, color: '#bae6fd', material: 'glass' },
+      { label: 'Étage 3', shape: 'box', x: 0, y: 6.1, z: 1.72, w: 2.6, h: 0.9, d: 0.1, rotY: 0, color: '#bae6fd', material: 'glass' },
+      { label: 'Antenne', shape: 'cylinder', x: 0.9, y: 8.35, z: 0, w: 0.14, h: 1.8, d: 0.14, rotY: 0, color: '#94a3b8', material: 'metal' },
+    ],
+  },
+  {
+    id: 'obj_car',
+    label: 'Voiture custom',
+    category: 'object',
+    primaryColor: '#ef4444',
+    desc: 'Châssis, cabine vitrée, phares et quatre roues.',
+    parts: [
+      { label: 'Carrosserie', shape: 'box', x: 0, y: 0.68, z: 0, w: 2.0, h: 0.72, d: 3.9, rotY: 0, color: '#ef4444', material: 'metal' },
+      { label: 'Cabine', shape: 'box', x: 0, y: 1.28, z: -0.2, w: 1.75, h: 0.6, d: 2.0, rotY: 0, color: '#ef4444', material: 'metal' },
+      { label: 'Vitres', shape: 'box', x: 0, y: 1.27, z: -0.2, w: 1.65, h: 0.44, d: 2.06, rotY: 0, color: '#38bdf8', material: 'glass' },
+      { label: 'Roue AG', shape: 'cylinder', x: -0.98, y: 0.34, z: 1.15, w: 0.68, h: 0.28, d: 0.68, rotY: 0, color: '#1e293b', material: 'matte' },
+      { label: 'Roue AD', shape: 'cylinder', x: 0.98, y: 0.34, z: 1.15, w: 0.68, h: 0.28, d: 0.68, rotY: 0, color: '#1e293b', material: 'matte' },
+      { label: 'Roue RG', shape: 'cylinder', x: -0.98, y: 0.34, z: -1.15, w: 0.68, h: 0.28, d: 0.68, rotY: 0, color: '#1e293b', material: 'matte' },
+      { label: 'Roue RD', shape: 'cylinder', x: 0.98, y: 0.34, z: -1.15, w: 0.68, h: 0.28, d: 0.68, rotY: 0, color: '#1e293b', material: 'matte' },
+      { label: 'Phare', shape: 'box', x: 0, y: 0.7, z: 1.96, w: 1.6, h: 0.18, d: 0.08, rotY: 0, color: '#fef08a', material: 'emissive' },
+    ],
+  },
+  {
+    id: 'obj_counter',
+    label: 'Comptoir / Stand',
+    category: 'object',
+    primaryColor: '#b45309',
+    desc: 'Comptoir bois avec plateau et enseigne avant.',
+    parts: [
+      { label: 'Base', shape: 'box', x: 0, y: 0.52, z: 0, w: 2.8, h: 1.04, d: 1.0, rotY: 0, color: '#78350f', material: 'wood' },
+      { label: 'Plateau', shape: 'box', x: 0, y: 1.1, z: 0, w: 3.0, h: 0.14, d: 1.2, rotY: 0, color: '#f8fafc', material: 'stone' },
+      { label: 'Façade', shape: 'box', x: 0, y: 0.55, z: 0.52, w: 2.4, h: 0.62, d: 0.06, rotY: 0, color: '#f59e0b', material: 'matte' },
+    ],
+  },
+  {
+    id: 'obj_lamp',
+    label: 'Lampadaire design',
+    category: 'object',
+    primaryColor: '#f59e0b',
+    desc: 'Socle pierre, mât métal et globe lumineux.',
+    parts: [
+      { label: 'Socle', shape: 'cylinder', x: 0, y: 0.18, z: 0, w: 0.58, h: 0.36, d: 0.58, rotY: 0, color: '#334155', material: 'stone' },
+      { label: 'Mât', shape: 'cylinder', x: 0, y: 2.0, z: 0, w: 0.16, h: 3.6, d: 0.16, rotY: 0, color: '#1e293b', material: 'metal' },
+      { label: 'Globe', shape: 'sphere', x: 0, y: 3.95, z: 0, w: 0.72, h: 0.72, d: 0.72, rotY: 0, color: '#fde047', material: 'emissive' },
+    ],
+  },
+  {
+    id: 'obj_arch',
+    label: 'Arche / Portail',
+    category: 'object',
+    primaryColor: '#f59e0b',
+    desc: 'Deux piliers et une grande arche décorative.',
+    parts: [
+      { label: 'Pilier G', shape: 'box', x: -1.4, y: 1.4, z: 0, w: 0.55, h: 2.8, d: 0.55, rotY: 0, color: '#e2d9c5', material: 'stone' },
+      { label: 'Pilier D', shape: 'box', x: 1.4, y: 1.4, z: 0, w: 0.55, h: 2.8, d: 0.55, rotY: 0, color: '#e2d9c5', material: 'stone' },
+      { label: 'Arche', shape: 'arch', x: 0, y: 2.6, z: 0, w: 3.3, h: 1.6, d: 0.55, rotY: 0, color: '#f59e0b', material: 'matte' },
+    ],
+  },
+  {
+    id: 'obj_tree',
+    label: 'Arbre stylisé',
+    category: 'object',
+    primaryColor: '#22c55e',
+    desc: 'Tronc bois et feuillage en plusieurs étages.',
+    parts: [
+      { label: 'Tronc', shape: 'cylinder', x: 0, y: 1.0, z: 0, w: 0.48, h: 2.0, d: 0.48, rotY: 0, color: '#78350f', material: 'wood' },
+      { label: 'Feuillage bas', shape: 'cone', x: 0, y: 2.5, z: 0, w: 2.2, h: 1.8, d: 2.2, rotY: 0, color: '#15803d', material: 'matte' },
+      { label: 'Feuillage haut', shape: 'cone', x: 0, y: 3.55, z: 0, w: 1.6, h: 1.5, d: 1.6, rotY: 0, color: '#22c55e', material: 'matte' },
+    ],
+  },
+  {
+    id: 'obj_blank',
+    label: 'Bloc vierge',
+    category: 'object',
+    primaryColor: '#38bdf8',
+    desc: 'Partez d’un bloc simple et assemblez votre propre modèle.',
+    parts: [
+      { label: 'Socle', shape: 'box', x: 0, y: 0.6, z: 0, w: 1.2, h: 1.2, d: 1.2, rotY: 0, color: '#38bdf8', material: 'matte' },
+    ],
+  },
+];
+
+export function cloneBlueprintParts(blueprint: AssetBlueprint): CustomAssetPart[] {
+  return blueprint.parts.map((part, i) => ({
+    ...part,
+    id: `part-${Date.now()}-${i}-${Math.floor(Math.random() * 1000)}`,
+  }));
+}
+
+export function createSceneObjectFromAsset(asset: SavedAssetRecord, index: number): SceneObject {
+  const spread = (index % 2 === 0 ? 1 : -1) * (2.2 + (index % 3) * 1.4);
+  return {
+    id: `obj-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+    type: 'custom_asset',
+    name: asset.name,
+    x: Number(spread.toFixed(1)),
+    y: 0,
+    z: Number((-1.2 + (index % 3) * 1.5).toFixed(1)),
+    rotationY: 0,
+    scale: 1,
+    color: asset.primaryColor,
+    customAssetId: asset.id,
+    customParts: JSON.parse(JSON.stringify(asset.parts)),
   };
 }

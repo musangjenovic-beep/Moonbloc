@@ -71,7 +71,7 @@ export type HairStyle =
   | 'afro'
   | 'dreads';
 
-export type HatType = 'none' | 'cap' | 'bucket' | 'crown';
+export type HatType = 'none' | 'cap' | 'bucket' | 'crown' | 'chef_hat' | 'bowler';
 export type GlassesType = 'none' | 'sunglasses' | 'round';
 export type PropType = 'none' | 'phone' | 'mic' | 'bag';
 
@@ -81,6 +81,16 @@ export type ShirtPattern =
   | 'stripes'
   | 'wax'
   | 'sport'
+  | 'suit'
+  | 'blazer'
+  | 'jacket'
+  | 'coat'
+  | 'vest'
+  | 'hoodie'
+  | 'chef'
+  | 'mayor'
+  | 'royal'
+  | 'uniform'
   | 'custom';
 
 export type ScenePresetId =
@@ -112,7 +122,35 @@ export type SceneObjectType =
   | 'speaker'
   | 'ball'
   | 'fountain_mini'
-  | 'crate';
+  | 'crate'
+  | 'custom_asset';
+
+export type CustomAssetCategory = 'house' | 'object';
+
+export type CustomAssetPartShape =
+  | 'box'
+  | 'cylinder'
+  | 'cone'
+  | 'sphere'
+  | 'roof_gable'
+  | 'arch';
+
+export type CustomAssetMaterial = 'matte' | 'wood' | 'metal' | 'glass' | 'stone' | 'emissive';
+
+export interface CustomAssetPart {
+  id: string;
+  label: string;
+  shape: CustomAssetPartShape;
+  x: number;
+  y: number;
+  z: number;
+  w: number;
+  h: number;
+  d: number;
+  rotY: number;
+  color: string;
+  material: CustomAssetMaterial;
+}
 
 export interface SceneObject {
   id: string;
@@ -124,6 +162,8 @@ export interface SceneObject {
   rotationY: number;
   scale: number;
   color: string;
+  customAssetId?: string;
+  customParts?: CustomAssetPart[];
 }
 
 export type SfxId =
@@ -166,7 +206,7 @@ export type WorkspaceMode =
   | 'voice'
   | 'effects';
 
-export type HomeTab = 'projects' | 'templates' | 'characters';
+export type HomeTab = 'projects' | 'templates' | 'creation' | 'characters';
 
 export interface CharacterActionClip {
   id: string;
@@ -323,6 +363,15 @@ export interface SavedTextureRecord {
   savedAt: number;
   dataUrl: string;
   primaryColor: string;
+}
+
+export interface SavedAssetRecord {
+  id: string;
+  name: string;
+  category: CustomAssetCategory;
+  primaryColor: string;
+  savedAt: number;
+  parts: CustomAssetPart[];
 }
 
 export interface MediaRecord {

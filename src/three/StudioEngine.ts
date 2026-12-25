@@ -605,7 +605,11 @@ export class StudioEngine {
     for (const obj of objects) {
       const existing = this.sceneObjects.get(obj.id);
       if (existing) {
-        if (existing.data.type !== obj.type) {
+        const needsRebuild =
+          existing.data.type !== obj.type ||
+          existing.data.customAssetId !== obj.customAssetId ||
+          (obj.type === 'custom_asset' && existing.data.customParts !== obj.customParts);
+        if (needsRebuild) {
           this.sceneObjectsGroup.remove(existing.root);
           existing.dispose();
           const rebuilt = createSceneObjectRig(obj);
@@ -619,7 +623,9 @@ export class StudioEngine {
           }
           existing.root.rotation.y = obj.rotationY;
           existing.root.scale.setScalar(obj.scale);
-          existing.colorMat.color.set(obj.color);
+          if (obj.type !== 'custom_asset') {
+            existing.colorMat.color.set(obj.color);
+          }
           existing.ring.visible = this.shouldShowObjectRing(obj.id);
         }
       } else {

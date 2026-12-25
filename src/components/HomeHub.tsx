@@ -1,20 +1,26 @@
 import { useRef, useState } from 'react';
 import {
+  Box,
   Clapperboard,
   Copy,
   FolderOpen,
+  Home,
   LayoutGrid,
   Plus,
+  Sparkles,
   Trash2,
   Upload,
   Users,
   X,
 } from 'lucide-react';
 import { STORY_TEMPLATES } from '../data/presets';
+import { CreationStudio } from './CreationStudio';
+import { PWAInstallButton } from './PWAControls';
 import { VantaSkyBackground } from './VantaSkyBackground';
 import type {
   AspectFormat,
   HomeTab,
+  SavedAssetRecord,
   SavedCharacterRecord,
   StudioProject,
 } from '../types/studio';
@@ -22,11 +28,15 @@ import type {
 interface HomeHubProps {
   projects: StudioProject[];
   savedCharacters: SavedCharacterRecord[];
+  savedAssets: SavedAssetRecord[];
   onOpenProject: (project: StudioProject) => void;
   onCreateProject: (title: string, format: AspectFormat, templateId: string) => void;
   onDuplicateProject: (project: StudioProject) => void;
   onDeleteProject: (id: string) => void;
+  onSaveCharacter: (record: SavedCharacterRecord) => void;
   onDeleteSavedCharacter: (id: string) => void;
+  onSaveAsset: (record: SavedAssetRecord) => void;
+  onDeleteSavedAsset: (id: string) => void;
   onImportJson: (file: File) => void;
 }
 
@@ -43,11 +53,15 @@ function formatRelative(ts: number): string {
 export function HomeHub({
   projects,
   savedCharacters,
+  savedAssets,
   onOpenProject,
   onCreateProject,
   onDuplicateProject,
   onDeleteProject,
+  onSaveCharacter,
   onDeleteSavedCharacter,
+  onSaveAsset,
+  onDeleteSavedAsset,
   onImportJson,
 }: HomeHubProps) {
   const [tab, setTab] = useState<HomeTab>('projects');
@@ -90,7 +104,8 @@ export function HomeHub({
           {[
             { id: 'projects' as const, label: 'Mes projets', icon: FolderOpen, count: projects.length },
             { id: 'templates' as const, label: 'Modèles 3D', icon: LayoutGrid, count: STORY_TEMPLATES.length },
-            { id: 'characters' as const, label: 'Personnages', icon: Users, count: savedCharacters.length },
+            { id: 'creation' as const, label: 'Création', icon: Sparkles, count: savedCharacters.length + savedAssets.length },
+            { id: 'characters' as const, label: 'Bibliothèque', icon: Users, count: savedCharacters.length + savedAssets.length },
           ].map((item) => {
             const Icon = item.icon;
             const active = tab === item.id;
@@ -113,7 +128,8 @@ export function HomeHub({
           })}
         </nav>
 
-        <div className="mt-auto border-t border-white/15 pt-4">
+        <div className="mt-auto border-t border-white/15 pt-4 space-y-2.5">
+          <PWAInstallButton />
           <button
             type="button"
             onClick={() => fileRef.current?.click()}
@@ -133,8 +149,8 @@ export function HomeHub({
               e.target.value = '';
             }}
           />
-          <p className="mt-3 px-1 text-[11px] text-white/50 leading-relaxed">
-            Stockage local IndexedDB : projets, personnages, textures et pistes audio sauvegardés hors ligne.
+          <p className="px-1 text-[11px] text-white/50 leading-relaxed">
+            Mode hors ligne actif : projets, personnages, textures et pistes audio sauvegardés en local (IndexedDB).
           </p>
         </div>
       </aside>
@@ -148,21 +164,33 @@ export function HomeHub({
               <h1 className="font-[var(--font-display)] text-3xl font-extrabold tracking-tight text-white drop-shadow-sm">
                 {tab === 'projects' && 'Vos projets de studio'}
                 {tab === 'templates' && 'Modèles de scènes 3D'}
-                {tab === 'characters' && 'Bibliothèque de personnages'}
+                {tab === 'creation' && 'Atelier de création 3D'}
+                {tab === 'characters' && 'Bibliothèque de créations'}
               </h1>
               <p className="mt-1 text-sm text-white/80 drop-shadow-sm">
                 {tab === 'projects' && 'Reprenez un montage multi-scènes ou lancez une nouvelle vidéo interactive.'}
                 {tab === 'templates' && 'Des histoires déjà chorégraphiées avec transitions, caméras et sous-titres.'}
-                {tab === 'characters' && 'Vos personnages sauvegardés, réutilisables dans n’importe quel projet.'}
+                {tab === 'creation' && 'Créez des personnages, maisons et objets 3D enregistrés pour vos scènes.'}
+                {tab === 'characters' && 'Tous vos personnages, maisons et objets sauvegardés en local.'}
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => setCreateOpen(true)}
-              className="rounded-lg border border-white/20 bg-[#0b1322]/60 backdrop-blur-md hover:bg-[#0b1322]/80 px-4 py-2 text-xs font-semibold text-white cursor-pointer"
-            >
-              Créer à partir d’un modèle
-            </button>
+            {tab === 'creation' ? (
+              <button
+                type="button"
+                onClick={() => setTab('characters')}
+                className="rounded-lg border border-white/20 bg-[#0b1322]/60 backdrop-blur-md hover:bg-[#0b1322]/80 px-4 py-2 text-xs font-semibold text-white cursor-pointer"
+              >
+                Voir la bibliothèque
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => (tab === 'characters' ? setTab('creation') : setCreateOpen(true))}
+                className="rounded-lg border border-white/20 bg-[#0b1322]/60 backdrop-blur-md hover:bg-[#0b1322]/80 px-4 py-2 text-xs font-semibold text-white cursor-pointer"
+              >
+                {tab === 'characters' ? 'Créer un élément 3D' : 'Créer à partir d’un modèle'}
+              </button>
+            )}
           </div>
 
           {/* PROJECTS GRID */}
@@ -307,43 +335,103 @@ export function HomeHub({
             </div>
           )}
 
-          {/* SAVED CHARACTERS LIBRARY */}
+          {/* CREATION STUDIO TAB */}
+          {tab === 'creation' && (
+            <CreationStudio
+              savedCharacters={savedCharacters}
+              savedAssets={savedAssets}
+              onSaveCharacter={onSaveCharacter}
+              onDeleteCharacter={onDeleteSavedCharacter}
+              onSaveAsset={onSaveAsset}
+              onDeleteAsset={onDeleteSavedAsset}
+            />
+          )}
+
+          {/* SAVED LIBRARY (CHARACTERS + HOUSES + OBJECTS) */}
           {tab === 'characters' && (
-            savedCharacters.length === 0 ? (
+            savedCharacters.length === 0 && savedAssets.length === 0 ? (
               <div className="rounded-xl border border-dashed border-white/25 bg-[#0b1322]/55 backdrop-blur-md p-12 text-center">
-                <Users className="mx-auto mb-3 h-8 w-8 text-white/40" />
-                <div className="text-sm font-semibold text-white/90">Aucun personnage sauvegardé</div>
+                <Sparkles className="mx-auto mb-3 h-8 w-8 text-amber-400/70" />
+                <div className="text-sm font-semibold text-white/90">Aucune création sauvegardée</div>
                 <p className="mt-1 text-xs text-white/60">
-                  Ouvrez un projet puis l’onglet Atelier pour enregistrer vos acteurs personnalisés dans IndexedDB.
+                  Utilisez l’onglet « Création » pour fabriquer des personnages, maisons et objets réutilisables dans l’éditeur.
                 </p>
+                <button
+                  type="button"
+                  onClick={() => setTab('creation')}
+                  className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 px-4 py-2 text-xs font-bold text-[#111318] cursor-pointer"
+                >
+                  <Plus className="h-3.5 w-3.5" /> Ouvrir la Création
+                </button>
               </div>
             ) : (
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                {savedCharacters.map((rec) => (
-                  <div key={rec.id} className="flex flex-col rounded-xl border border-white/15 bg-[#0d1424]/75 backdrop-blur-md p-4 shadow-lg">
-                    <div className="mb-3 flex h-24 items-center justify-center rounded-lg bg-[#090d16]/75">
-                      <div className="flex flex-col items-center">
-                        <div className="h-7 w-7 rounded-[4px]" style={{ backgroundColor: rec.config.skinColor }} />
-                        <div className="h-9 w-9 rounded-[4px]" style={{ backgroundColor: rec.config.shirtColor }} />
-                        <div className="flex gap-1 mt-0.5">
-                          <div className="h-5 w-3.5 rounded-[2px]" style={{ backgroundColor: rec.config.pantsColor }} />
-                          <div className="h-5 w-3.5 rounded-[2px]" style={{ backgroundColor: rec.config.pantsColor }} />
+              <div className="space-y-8">
+                {savedCharacters.length > 0 && (
+                  <section>
+                    <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-white/65">
+                      Personnages ({savedCharacters.length})
+                    </h2>
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                      {savedCharacters.map((rec) => (
+                        <div key={rec.id} className="flex flex-col rounded-xl border border-white/15 bg-[#0d1424]/75 backdrop-blur-md p-4 shadow-lg">
+                          <div className="mb-3 flex h-24 items-center justify-center rounded-lg bg-[#090d16]/75">
+                            <div className="flex flex-col items-center">
+                              <div className="h-7 w-7 rounded-[4px]" style={{ backgroundColor: rec.config.skinColor }} />
+                              <div className="h-9 w-9 rounded-[4px]" style={{ backgroundColor: rec.config.shirtColor }} />
+                              <div className="flex gap-1 mt-0.5">
+                                <div className="h-5 w-3.5 rounded-[2px]" style={{ backgroundColor: rec.config.pantsColor }} />
+                                <div className="h-5 w-3.5 rounded-[2px]" style={{ backgroundColor: rec.config.pantsColor }} />
+                              </div>
+                            </div>
+                          </div>
+                          <div className="font-semibold text-sm text-white truncate">{rec.name}</div>
+                          <div className="text-[11px] text-white/55 mb-3">
+                            {rec.config.hairStyle} · {rec.config.shirtPattern}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => onDeleteSavedCharacter(rec.id)}
+                            className="mt-auto inline-flex items-center justify-center gap-1 rounded-lg border border-white/15 py-1.5 text-xs text-white/75 hover:text-rose-400 cursor-pointer"
+                          >
+                            <Trash2 className="h-3 w-3" /> Supprimer
+                          </button>
                         </div>
-                      </div>
+                      ))}
                     </div>
-                    <div className="font-semibold text-sm text-white truncate">{rec.name}</div>
-                    <div className="text-[11px] text-white/55 mb-3">
-                      {rec.config.hairStyle} · {rec.config.shirtPattern}
+                  </section>
+                )}
+
+                {savedAssets.length > 0 && (
+                  <section>
+                    <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-white/65">
+                      Maisons &amp; objets 3D ({savedAssets.length})
+                    </h2>
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                      {savedAssets.map((rec) => (
+                        <div key={rec.id} className="flex flex-col rounded-xl border border-white/15 bg-[#0d1424]/75 backdrop-blur-md p-4 shadow-lg">
+                          <div className="mb-3 flex h-24 items-center justify-center rounded-lg bg-[#090d16]/75">
+                            {rec.category === 'house' ? (
+                              <Home className="h-9 w-9" style={{ color: rec.primaryColor }} />
+                            ) : (
+                              <Box className="h-9 w-9" style={{ color: rec.primaryColor }} />
+                            )}
+                          </div>
+                          <div className="font-semibold text-sm text-white truncate">{rec.name}</div>
+                          <div className="text-[11px] text-white/55 mb-3">
+                            {rec.category === 'house' ? 'Maison / Bâtiment' : 'Objet 3D'} · {rec.parts.length} pièces
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => onDeleteSavedAsset(rec.id)}
+                            className="mt-auto inline-flex items-center justify-center gap-1 rounded-lg border border-white/15 py-1.5 text-xs text-white/75 hover:text-rose-400 cursor-pointer"
+                          >
+                            <Trash2 className="h-3 w-3" /> Supprimer
+                          </button>
+                        </div>
+                      ))}
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => onDeleteSavedCharacter(rec.id)}
-                      className="mt-auto inline-flex items-center justify-center gap-1 rounded-lg border border-white/15 py-1.5 text-xs text-white/75 hover:text-rose-400 cursor-pointer"
-                    >
-                      <Trash2 className="h-3 w-3" /> Supprimer
-                    </button>
-                  </div>
-                ))}
+                  </section>
+                )}
               </div>
             )
           )}

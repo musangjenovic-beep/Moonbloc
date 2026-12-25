@@ -10,19 +10,22 @@ import {
   Orbit,
   Plus,
   Search,
+  Sparkles,
   Trash2,
   Trees,
 } from 'lucide-react';
 import { SCENE_OBJECT_CATALOG, SCENE_OPTIONS } from '../data/presets';
-import type { SceneObject, SceneObjectType, ScenePresetId } from '../types/studio';
+import type { SavedAssetRecord, SceneObject, SceneObjectType, ScenePresetId } from '../types/studio';
 
 interface SceneModelerPanelProps {
   activePreset: ScenePresetId;
   sceneObjects: SceneObject[];
+  savedAssets: SavedAssetRecord[];
   selectedObjectId: string | null;
   dragMode: boolean;
   onChangePreset: (preset: ScenePresetId) => void;
   onAddObject: (type: SceneObjectType) => void;
+  onAddSavedAsset: (asset: SavedAssetRecord) => void;
   onSelectObject: (id: string | null) => void;
   onFocusObject: (id: string) => void;
   onDuplicateObject: (obj: SceneObject) => void;
@@ -68,10 +71,12 @@ function catIcon(cat: FilterCat) {
 export function SceneModelerPanel({
   activePreset,
   sceneObjects,
+  savedAssets,
   selectedObjectId,
   dragMode,
   onChangePreset,
   onAddObject,
+  onAddSavedAsset,
   onSelectObject,
   onFocusObject,
   onDuplicateObject,
@@ -88,6 +93,15 @@ export function SceneModelerPanel({
       return matchesCategory && matchesQuery;
     });
   }, [category, query]);
+  const filteredSavedAssets = useMemo(() => {
+    const normalizedQuery = query.trim().toLocaleLowerCase();
+    return savedAssets.filter((asset) => {
+      const assetCat: FilterCat = asset.category === 'house' ? 'Bâtiments' : 'Mobilier';
+      const matchesCategory = category === 'Tous' || category === assetCat;
+      const matchesQuery = !normalizedQuery || asset.name.toLocaleLowerCase().includes(normalizedQuery);
+      return matchesCategory && matchesQuery;
+    });
+  }, [savedAssets, category, query]);
 
   return (
     <div className="flex h-full flex-col gap-3 overflow-y-auto studio-scroll p-3 text-xs">
@@ -212,6 +226,50 @@ export function SceneModelerPanel({
             </p>
           )}
         </div>
+      </section>
+
+      <section className="space-y-2 border-t border-white/8 pt-3">
+        <div className="flex items-center justify-between">
+          <h3 className="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-amber-300/90">
+            <Sparkles className="h-3 w-3" /> Mes créations
+          </h3>
+          <span className="font-mono text-[9px] text-amber-200/70">{filteredSavedAssets.length} éléments</span>
+        </div>
+        {savedAssets.length === 0 ? (
+          <p className="rounded-lg border border-dashed border-white/12 bg-white/[0.02] px-2.5 py-2.5 text-[10px] leading-relaxed text-white/45">
+            Créez des maisons et objets dans l’onglet « Création » de l’Accueil pour les intégrer ici.
+          </p>
+        ) : filteredSavedAssets.length === 0 ? (
+          <p className="text-[10px] text-white/40">Aucune création ne correspond au filtre.</p>
+        ) : (
+          <div className="grid max-h-40 grid-cols-2 gap-1.5 overflow-y-auto studio-scroll pr-0.5">
+            {filteredSavedAssets.map((asset) => (
+              <button
+                key={asset.id}
+                type="button"
+                onClick={() => onAddSavedAsset(asset)}
+                title={`Intégrer ${asset.name} dans la scène`}
+                className="group flex min-h-[56px] min-w-0 flex-col justify-between rounded-lg border border-amber-500/30 bg-amber-500/[0.06] p-2 text-left transition-colors hover:border-amber-400 hover:bg-amber-500/[0.14] cursor-pointer"
+              >
+                <div className="flex w-full items-center justify-between">
+                  {asset.category === 'house' ? (
+                    <Home className="h-3.5 w-3.5 text-amber-300" />
+                  ) : (
+                    <Box className="h-3.5 w-3.5 text-amber-300" />
+                  )}
+                  <span
+                    className="h-3.5 w-3.5 rounded border border-white/20"
+                    style={{ backgroundColor: asset.primaryColor }}
+                  />
+                </div>
+                <span className="mt-1.5 flex w-full items-center justify-between gap-1 truncate text-[10px] font-semibold text-amber-100">
+                  <span className="truncate">{asset.name}</span>
+                  <Plus className="h-3 w-3 shrink-0 text-amber-300" />
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
       </section>
 
       <section className="space-y-2 border-t border-white/8 pt-3">

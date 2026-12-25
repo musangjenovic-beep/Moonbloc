@@ -37,6 +37,7 @@ import { EffectsPanel } from './components/EffectsPanel';
 import { AnimationPicker } from './components/AnimationPicker';
 import { ExportModal } from './components/ExportModal';
 import { HomeHub } from './components/HomeHub';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAControls';
 import { SceneModelerPanel } from './components/SceneModelerPanel';
 import { StudioViewport } from './components/StudioViewport';
 import { TextureStudio } from './components/TextureStudio';
@@ -65,15 +66,19 @@ import {
   createNewCharacter,
   createNewProjectFromScratch,
   createSceneObject,
+  createSceneObjectFromAsset,
 } from './data/presets';
 import {
   deleteProject,
+  deleteSavedAsset,
   deleteSavedCharacter,
   deleteSavedTexture,
   getMediaBlob,
   listProjects,
+  listSavedAssets,
   listSavedCharacters,
   listSavedTextures,
+  saveAssetToLibrary,
   saveCharacterToLibrary,
   saveMediaBlob,
   saveProject,
@@ -88,6 +93,7 @@ import type {
   CharacterActionClip,
   CharacterConfig,
   ClipboardClip,
+  SavedAssetRecord,
   SavedCharacterRecord,
   SavedTextureRecord,
   SceneCharacterState,
@@ -261,6 +267,7 @@ export default function App() {
 
   const [projects, setProjects] = useState<StudioProject[]>([]);
   const [savedCharacters, setSavedCharacters] = useState<SavedCharacterRecord[]>([]);
+  const [savedAssets, setSavedAssets] = useState<SavedAssetRecord[]>([]);
   const [savedTextures, setSavedTextures] = useState<SavedTextureRecord[]>([]);
   const [dbReady, setDbReady] = useState(false);
 
@@ -359,12 +366,14 @@ export default function App() {
           projs = projs.map((p) => hydrateProject(p));
         }
         const chars = await listSavedCharacters();
+        const assets = await listSavedAssets();
         const texs = await listSavedTextures();
         if (!active) return;
         setProjects(projs);
         setProject(projs[0]);
         setSelectedId(projs[0].characters[0]?.id ?? null);
         setSavedCharacters(chars);
+        setSavedAssets(assets);
         setSavedTextures(texs);
         setDbReady(true);
       } catch {
@@ -815,6 +824,27 @@ export default function App() {
   const handleDeleteSavedChar = async (id: string) => {
     await deleteSavedCharacter(id).catch(() => undefined);
     setSavedCharacters((prev) => prev.filter((c) => c.id !== id));
+  };
+
+  const handleSaveCharacterRecord = async (record: SavedCharacterRecord) => {
+    await saveCharacterToLibrary(record).catch(() => undefined);
+    setSavedCharacters((prev) => {
+      const exists = prev.some((c) => c.id === record.id);
+      return exists ? prev.map((c) => (c.id === record.id ? record : c)) : [record, ...prev];
+    });
+  };
+
+  const handleSaveAssetRecord = async (record: SavedAssetRecord) => {
+    await saveAssetToLibrary(record).catch(() => undefined);
+    setSavedAssets((prev) => {
+      const exists = prev.some((a) => a.id === record.id);
+      return exists ? prev.map((a) => (a.id === record.id ? record : a)) : [record, ...prev];
+    });
+  };
+
+  const handleDeleteSavedAsset = async (id: string) => {
+    await deleteSavedAsset(id).catch(() => undefined);
+    setSavedAssets((prev) => prev.filter((a) => a.id !== id));
   };
 
   // Texture Studio IndexedDB handlers
@@ -1513,6 +1543,17 @@ export default function App() {
     notify(`${obj.name} ajouté à la scène.`);
   };
 
+  const handleAddSavedAsset = (asset: SavedAssetRecord) => {
+    const obj = createSceneObjectFromAsset(asset, (project.sceneObjects || []).length);
+    commitProject((p) => ({ ...p, sceneObjects: [...(p.sceneObjects || []), obj] }));
+    setSelectedObjectId(obj.id);
+    setSelectedId(null);
+    setSelectedClip(null);
+    setDragMode(true);
+    window.requestAnimationFrame(() => engineRef.current?.focusSceneObject(obj.id));
+    notify(`« ${asset.name} » intégré dans la scène.`);
+  };
+
   const handleUpdateSceneObject = (id: string, patch: Partial<SceneObject>) => {
     commitProject((p) => ({
       ...p,
@@ -1592,13 +1633,18 @@ export default function App() {
         <HomeHub
           projects={projects}
           savedCharacters={savedCharacters}
+          savedAssets={savedAssets}
           onOpenProject={openProject}
           onCreateProject={handleCreateProject}
           onDuplicateProject={handleDuplicateProject}
           onDeleteProject={handleDeleteProject}
+          onSaveCharacter={handleSaveCharacterRecord}
           onDeleteSavedCharacter={handleDeleteSavedChar}
+          onSaveAsset={handleSaveAssetRecord}
+          onDeleteSavedAsset={handleDeleteSavedAsset}
           onImportJson={handleImportJsonProject}
         />
+        <OfflineIndicator />
         {toast && (
           <div className="fixed bottom-5 right-5 z-50 rounded-lg border border-amber-500/40 bg-[#171B24] px-3.5 py-2 text-xs font-medium text-amber-200 shadow-xl">
             {toast}
@@ -1641,6 +1687,7 @@ export default function App() {
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#0B0D11] text-[#F1F3F6]">
+      <OfflineIndicator />
       {/* Compact Pro Workstation Top Bar (48px) */}
       <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-white/10 bg-[#101319] px-3">
         {/* Left: Home + Project Title */}
@@ -1766,6 +1813,8 @@ export default function App() {
             {project.format}
           </button>
 
+          <PWAInstallButton compact />
+
           <button
             type="button"
             onClick={handleExportProjectJson}
@@ -1816,6 +1865,7 @@ export default function App() {
             <SceneModelerPanel
               activePreset={activeScene?.scenePreset ?? project.scenePreset}
               sceneObjects={project.sceneObjects || []}
+              savedAssets={savedAssets}
               selectedObjectId={selectedObjectId}
               dragMode={dragMode}
               onSetDragMode={setDragMode}
@@ -1855,6 +1905,7 @@ export default function App() {
                 })
               }
               onAddObject={handleAddSceneObject}
+              onAddSavedAsset={handleAddSavedAsset}
               onSelectObject={(id) => {
                 handleSelectSceneObject(id);
                 if (id) setMobileDrawer('right');
@@ -2138,6 +2189,37 @@ export default function App() {
                   </div>
                 )}
               </div>
+
+              {/* Saved Custom Houses & Objects (IndexedDB) */}
+              {savedAssets.length > 0 && (
+                <div className="border-t border-white/8 pt-3 space-y-2">
+                  <div className="font-medium text-amber-200/90">
+                    Mes maisons &amp; objets ({savedAssets.length})
+                  </div>
+                  <div className="space-y-1.5">
+                    {savedAssets.map((asset) => (
+                      <div
+                        key={asset.id}
+                        className="flex items-center justify-between gap-2 rounded-lg border border-amber-500/25 bg-amber-500/[0.05] px-2 py-1.5"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate font-medium text-white">{asset.name}</div>
+                          <div className="text-[10px] text-white/45">
+                            {asset.category === 'house' ? 'Maison' : 'Objet'} · {asset.parts.length} pièces
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleAddSavedAsset(asset)}
+                          className="rounded bg-amber-500/25 hover:bg-amber-500 hover:text-[#111318] px-2 py-1 text-[10px] font-semibold text-amber-200 cursor-pointer"
+                        >
+                          Intégrer
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -3538,7 +3620,7 @@ export default function App() {
               {/* Outfit */}
               <div>
                 <div className="mb-1 flex items-center justify-between text-[10px] text-white/55">
-                  <span>Motif du haut</span>
+                  <span>Tenue &amp; style ({PATTERN_OPTIONS.length})</span>
                   <button
                     type="button"
                     onClick={() => setWorkspaceMode('textures')}
@@ -3547,16 +3629,16 @@ export default function App() {
                     Peindre →
                   </button>
                 </div>
-                <div className="grid grid-cols-3 gap-1">
+                <div className="grid max-h-40 grid-cols-3 gap-1 overflow-y-auto studio-scroll pr-0.5">
                   {PATTERN_OPTIONS.map((pt) => (
                     <button
                       key={pt.id}
                       type="button"
                       onClick={() => updateChar(selectedChar.id, { shirtPattern: pt.id })}
-                      className={`rounded border py-1 text-[10px] cursor-pointer ${
+                      className={`rounded border px-1 py-1 text-[10px] leading-tight cursor-pointer ${
                         selectedChar.shirtPattern === pt.id
                           ? 'border-amber-500 bg-amber-500/20 text-amber-200'
-                          : 'border-white/10 bg-white/[0.03] text-white/70'
+                          : 'border-white/10 bg-white/[0.03] text-white/70 hover:text-white'
                       }`}
                     >
                       {pt.label}

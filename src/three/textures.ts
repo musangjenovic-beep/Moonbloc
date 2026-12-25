@@ -329,6 +329,302 @@ export function createShirtTexture(
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('10', 128, 134);
+  } else if (pattern === 'suit') {
+    // Tailored dark suit jacket with crisp white shirt V, silk tie, lapels & pocket square
+    ctx.fillStyle = primary;
+    ctx.fillRect(0, 0, 256, 256);
+    // White dress shirt center V
+    ctx.fillStyle = '#f8fafc';
+    ctx.beginPath();
+    ctx.moveTo(82, 0);
+    ctx.lineTo(174, 0);
+    ctx.lineTo(128, 128);
+    ctx.closePath();
+    ctx.fill();
+    // Shirt collar points
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(92, 0); ctx.lineTo(128, 28); ctx.lineTo(164, 0);
+    ctx.stroke();
+    // Silk tie (uses accent or classic crimson)
+    ctx.fillStyle = accent || '#dc2626';
+    ctx.beginPath();
+    ctx.moveTo(116, 16);
+    ctx.lineTo(140, 16);
+    ctx.lineTo(134, 40);
+    ctx.lineTo(146, 122);
+    ctx.lineTo(128, 146);
+    ctx.lineTo(110, 122);
+    ctx.lineTo(122, 40);
+    ctx.closePath();
+    ctx.fill();
+    // Suit lapels (darker shade border)
+    ctx.fillStyle = 'rgba(0,0,0,0.28)';
+    ctx.beginPath();
+    ctx.moveTo(64, 0); ctx.lineTo(86, 0); ctx.lineTo(128, 134); ctx.lineTo(94, 118); ctx.closePath(); ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(192, 0); ctx.lineTo(170, 0); ctx.lineTo(128, 134); ctx.lineTo(162, 118); ctx.closePath(); ctx.fill();
+    // Center seam & buttons
+    ctx.strokeStyle = 'rgba(0,0,0,0.35)';
+    ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.moveTo(128, 134); ctx.lineTo(128, 256); ctx.stroke();
+    ctx.fillStyle = '#fbbf24';
+    for (const by of [158, 198]) {
+      ctx.beginPath(); ctx.arc(114, by, 7, 0, Math.PI * 2); ctx.fill();
+    }
+    // Chest pocket & white pocket square
+    ctx.fillStyle = '#f8fafc';
+    ctx.beginPath(); ctx.moveTo(168, 92); ctx.lineTo(204, 92); ctx.lineTo(186, 74); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = 'rgba(0,0,0,0.32)';
+    ctx.fillRect(164, 92, 46, 10);
+  } else if (pattern === 'blazer') {
+    // Open smart-casual blazer over crisp inner t-shirt
+    ctx.fillStyle = primary;
+    ctx.fillRect(0, 0, 256, 256);
+    // Inner tee column
+    ctx.fillStyle = accent || '#f8fafc';
+    ctx.fillRect(92, 0, 72, 256);
+    // Soft collar curve
+    ctx.fillStyle = 'rgba(0,0,0,0.12)';
+    ctx.beginPath(); ctx.arc(128, 0, 34, 0, Math.PI); ctx.fill();
+    // Blazer lapels
+    ctx.fillStyle = 'rgba(255,255,255,0.1)';
+    ctx.beginPath(); ctx.moveTo(64, 0); ctx.lineTo(94, 0); ctx.lineTo(94, 136); ctx.lineTo(74, 92); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(192, 0); ctx.lineTo(162, 0); ctx.lineTo(162, 136); ctx.lineTo(182, 92); ctx.closePath(); ctx.fill();
+    // Buttons & pocket flaps
+    ctx.fillStyle = '#0f172a';
+    ctx.beginPath(); ctx.arc(76, 168, 7, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(180, 168, 7, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(0,0,0,0.28)';
+    ctx.fillRect(22, 186, 56, 12);
+    ctx.fillRect(178, 186, 56, 12);
+  } else if (pattern === 'jacket') {
+    // Zip-up bomber/leather jacket with silver zipper, ribbed hem & angled pockets
+    ctx.fillStyle = primary;
+    ctx.fillRect(0, 0, 256, 256);
+    // Subtle leather/fabric sheen gradient
+    const grad = ctx.createLinearGradient(0, 0, 256, 0);
+    grad.addColorStop(0, 'rgba(0,0,0,0.18)');
+    grad.addColorStop(0.5, 'rgba(255,255,255,0.08)');
+    grad.addColorStop(1, 'rgba(0,0,0,0.18)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 256, 256);
+    // Ribbed stand collar & waist hem
+    ctx.fillStyle = 'rgba(0,0,0,0.42)';
+    ctx.fillRect(0, 0, 256, 20);
+    ctx.fillRect(0, 224, 256, 32);
+    // Central metallic zipper
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillRect(121, 0, 14, 232);
+    ctx.fillStyle = '#334155';
+    for (let y = 6; y < 230; y += 12) {
+      ctx.fillRect(124, y, 8, 4);
+    }
+    // Zipper pull tab
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillRect(122, 34, 12, 22);
+    // Angled side pockets with zips
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 5;
+    ctx.beginPath(); ctx.moveTo(32, 162); ctx.lineTo(82, 198); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(224, 162); ctx.lineTo(174, 198); ctx.stroke();
+    // Accent chest stripe
+    ctx.fillStyle = accent || '#f59e0b';
+    ctx.fillRect(0, 68, 121, 14);
+    ctx.fillRect(135, 68, 121, 14);
+  } else if (pattern === 'coat') {
+    // Classic double-breasted trench/winter coat with wide lapels & waist belt
+    ctx.fillStyle = primary;
+    ctx.fillRect(0, 0, 256, 256);
+    // Deep collar & wide lapels
+    ctx.fillStyle = 'rgba(0,0,0,0.22)';
+    ctx.beginPath(); ctx.moveTo(76, 0); ctx.lineTo(180, 0); ctx.lineTo(128, 108); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#f8fafc';
+    ctx.beginPath(); ctx.moveTo(100, 0); ctx.lineTo(156, 0); ctx.lineTo(128, 56); ctx.closePath(); ctx.fill();
+    // Double-breasted button grid
+    ctx.fillStyle = '#1f2937';
+    for (const by of [86, 128, 170]) {
+      ctx.beginPath(); ctx.arc(98, by, 7.5, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(158, by, 7.5, 0, Math.PI * 2); ctx.fill();
+    }
+    // Belted waist with gold buckle
+    ctx.fillStyle = 'rgba(0,0,0,0.34)';
+    ctx.fillRect(0, 194, 256, 24);
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(108, 196, 40, 20);
+    // Center seam
+    ctx.strokeStyle = 'rgba(0,0,0,0.28)';
+    ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.moveTo(128, 108); ctx.lineTo(128, 256); ctx.stroke();
+  } else if (pattern === 'vest') {
+    // Tailored waistcoat/gilet over crisp white shirt
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(0, 0, 256, 256);
+    // Waistcoat torso panels
+    ctx.fillStyle = primary;
+    ctx.beginPath();
+    ctx.moveTo(28, 0);
+    ctx.lineTo(84, 0);
+    ctx.lineTo(128, 92);
+    ctx.lineTo(172, 0);
+    ctx.lineTo(228, 0);
+    ctx.lineTo(240, 256);
+    ctx.lineTo(16, 256);
+    ctx.closePath();
+    ctx.fill();
+    // Tie underneath
+    ctx.fillStyle = accent || '#1d4ed8';
+    ctx.beginPath(); ctx.moveTo(116, 14); ctx.lineTo(140, 14); ctx.lineTo(136, 90); ctx.lineTo(128, 104); ctx.lineTo(120, 90); ctx.closePath(); ctx.fill();
+    // Gold buttons & pocket chain
+    ctx.fillStyle = '#fbbf24';
+    for (const by of [118, 152, 186, 220]) {
+      ctx.beginPath(); ctx.arc(128, by, 7, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.strokeStyle = 'rgba(251,191,36,0.75)';
+    ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.moveTo(128, 186); ctx.quadraticCurveTo(168, 214, 198, 188); ctx.stroke();
+  } else if (pattern === 'hoodie') {
+    // Cozy pullover hoodie with hood strings, kangaroo pocket & ribbed hem
+    ctx.fillStyle = primary;
+    ctx.fillRect(0, 0, 256, 256);
+    // Collar hood rim
+    ctx.fillStyle = 'rgba(0,0,0,0.22)';
+    ctx.beginPath(); ctx.arc(128, 6, 48, 0, Math.PI); ctx.fill();
+    // Drawstrings
+    ctx.strokeStyle = accent || '#f8fafc';
+    ctx.lineWidth = 6;
+    ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(106, 26); ctx.lineTo(104, 102); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(150, 26); ctx.lineTo(152, 96); ctx.stroke();
+    // Subtle chest emblem stripe
+    ctx.fillStyle = 'rgba(255,255,255,0.16)';
+    ctx.fillRect(64, 114, 128, 16);
+    // Kangaroo front pocket
+    ctx.fillStyle = 'rgba(0,0,0,0.18)';
+    ctx.beginPath();
+    ctx.moveTo(64, 158);
+    ctx.lineTo(192, 158);
+    ctx.lineTo(214, 224);
+    ctx.lineTo(42, 224);
+    ctx.closePath();
+    ctx.fill();
+    // Ribbed bottom cuff
+    ctx.fillStyle = 'rgba(0,0,0,0.28)';
+    ctx.fillRect(0, 226, 256, 30);
+  } else if (pattern === 'chef') {
+    // White double-breasted baker/chef jacket (matching reference!)
+    ctx.fillStyle = '#faf8f5';
+    ctx.fillRect(0, 0, 256, 256);
+    // Subtle mandarin collar
+    ctx.fillStyle = '#e5e7eb';
+    ctx.fillRect(0, 0, 256, 26);
+    // Double-breasted flap seam
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.moveTo(108, 26); ctx.lineTo(108, 256); ctx.stroke();
+    // Two columns of dark chef buttons
+    ctx.fillStyle = '#18181b';
+    for (const by of [64, 108, 152, 196]) {
+      ctx.beginPath(); ctx.arc(82, by, 7.5, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(174, by, 7.5, 0, Math.PI * 2); ctx.fill();
+    }
+    // Red/accent neckerchief & waist apron edge
+    ctx.fillStyle = accent || '#dc2626';
+    ctx.beginPath(); ctx.moveTo(78, 10); ctx.lineTo(178, 10); ctx.lineTo(128, 48); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = primary && primary.toLowerCase() !== '#ffffff' ? '#334155' : '#475569';
+    ctx.fillRect(0, 222, 256, 34);
+  } else if (pattern === 'mayor') {
+    // Official mayor jacket with crisp shirt AND diagonal French tricolor sash!
+    ctx.fillStyle = primary || '#eab308';
+    ctx.fillRect(0, 0, 256, 256);
+    // Center zip/seam
+    ctx.fillStyle = '#f8fafc';
+    for (let y = 16; y < 256; y += 22) {
+      ctx.fillRect(122, y, 12, 12);
+    }
+    // Diagonal tricolor sash (bleu-blanc-rouge)
+    ctx.save();
+    ctx.translate(128, 128);
+    ctx.rotate(-0.78);
+    ctx.fillStyle = '#1d4ed8';
+    ctx.fillRect(-190, -24, 380, 16);
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(-190, -8, 380, 16);
+    ctx.fillStyle = '#dc2626';
+    ctx.fillRect(-190, 8, 380, 16);
+    ctx.restore();
+    // Gold medal badge on sash bottom
+    ctx.fillStyle = '#fbbf24';
+    ctx.beginPath(); ctx.arc(196, 198, 14, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#92400e';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+  } else if (pattern === 'royal') {
+    // Royal king tunic with vertical gold trims & crown emblem (exact TikTok palace reference!)
+    ctx.fillStyle = primary || '#7e22ce';
+    ctx.fillRect(0, 0, 256, 256);
+    // Vertical gold trim stripes
+    ctx.fillStyle = '#fbbf24';
+    ctx.fillRect(58, 0, 16, 256);
+    ctx.fillRect(182, 0, 16, 256);
+    ctx.fillRect(122, 0, 12, 256);
+    // White ermine collar band at top
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(0, 0, 256, 38);
+    ctx.fillStyle = '#18181b';
+    for (let x = 22; x < 256; x += 36) {
+      ctx.beginPath(); ctx.arc(x, 19, 5.5, 0, Math.PI * 2); ctx.fill();
+    }
+    // Gold crown emblem on chest
+    ctx.fillStyle = '#fde047';
+    ctx.beginPath();
+    ctx.moveTo(146, 122);
+    ctx.lineTo(146, 86);
+    ctx.lineTo(162, 102);
+    ctx.lineTo(176, 82);
+    ctx.lineTo(190, 102);
+    ctx.lineTo(206, 86);
+    ctx.lineTo(206, 122);
+    ctx.closePath();
+    ctx.fill();
+    // Jeweled waist belt
+    ctx.fillStyle = '#eab308';
+    ctx.fillRect(0, 214, 256, 24);
+    ctx.fillStyle = '#ef4444';
+    ctx.fillRect(114, 218, 28, 16);
+  } else if (pattern === 'uniform') {
+    // Structured police / security uniform shirt with badge star, pockets & tie
+    ctx.fillStyle = primary || '#1e3a8a';
+    ctx.fillRect(0, 0, 256, 256);
+    // Shoulder epaulette bars
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(0, 0, 68, 24);
+    ctx.fillRect(188, 0, 68, 24);
+    ctx.fillStyle = '#fbbf24';
+    ctx.fillRect(18, 6, 32, 10);
+    ctx.fillRect(206, 6, 32, 10);
+    // Dark tie
+    ctx.fillStyle = '#0f172a';
+    ctx.beginPath(); ctx.moveTo(116, 0); ctx.lineTo(140, 0); ctx.lineTo(136, 134); ctx.lineTo(128, 152); ctx.lineTo(120, 134); ctx.closePath(); ctx.fill();
+    // Chest pockets with flaps
+    ctx.fillStyle = 'rgba(0,0,0,0.22)';
+    ctx.fillRect(28, 92, 68, 56);
+    ctx.fillRect(160, 92, 68, 56);
+    ctx.fillStyle = 'rgba(0,0,0,0.34)';
+    ctx.fillRect(26, 86, 72, 18);
+    ctx.fillRect(158, 86, 72, 18);
+    // Gold badge emblem on left chest
+    ctx.fillStyle = '#fbbf24';
+    ctx.beginPath(); ctx.arc(194, 62, 15, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#fef08a';
+    ctx.beginPath(); ctx.arc(194, 62, 7, 0, Math.PI * 2); ctx.fill();
+    // Duty belt
+    ctx.fillStyle = '#09090b';
+    ctx.fillRect(0, 218, 256, 38);
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillRect(108, 224, 40, 26);
   } else {
     // Solid with subtle fabric weave & collar highlight
     ctx.fillStyle = 'rgba(255,255,255,0.06)';
