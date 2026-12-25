@@ -1,6 +1,7 @@
 import type {
   AnimationCategory,
   AnimationType,
+  BottomStyle,
   CameraPresetOption,
   CharacterConfig,
   CustomAssetCategory,
@@ -117,41 +118,98 @@ export const HAIR_OPTIONS: { id: HairStyle; label: string }[] = [
 
 export const HAT_OPTIONS: { id: HatType; label: string }[] = [
   { id: 'none', label: 'Aucun' },
+  { id: 'crown', label: 'Couronne or' },
+  { id: 'royal_crown', label: 'Couronne royale' },
+  { id: 'tiara', label: 'Diadème' },
+  { id: 'veil', label: 'Voile de mariée' },
   { id: 'cap', label: 'Casquette' },
   { id: 'bucket', label: 'Bob' },
-  { id: 'crown', label: 'Couronne' },
   { id: 'chef_hat', label: 'Toque de chef' },
-  { id: 'bowler', label: 'Chapeau' },
+  { id: 'bowler', label: 'Chapeau melon' },
+  { id: 'fedora', label: 'Chapeau fedora' },
+  { id: 'beret', label: 'Béret chic' },
+  { id: 'headband', label: 'Bandeau' },
 ];
 
 export const GLASSES_OPTIONS: { id: GlassesType; label: string }[] = [
   { id: 'none', label: 'Aucune' },
-  { id: 'sunglasses', label: 'Lunettes soleil' },
+  { id: 'sunglasses', label: 'Soleil classiques' },
   { id: 'round', label: 'Rondes dorées' },
+  { id: 'aviator', label: 'Aviateur' },
+  { id: 'cat_eye', label: 'Œil-de-chat' },
+  { id: 'square', label: 'Carrées mode' },
+  { id: 'pixel', label: 'Pixel rétro' },
+  { id: 'heart', label: 'Cœur' },
+  { id: 'visor', label: 'Visière futuriste' },
 ];
 
 export const PROP_OPTIONS: { id: PropType; label: string }[] = [
   { id: 'none', label: 'Aucun' },
+  { id: 'bouquet', label: 'Bouquet de mariée' },
+  { id: 'scepter', label: 'Sceptre royal' },
+  { id: 'briefcase', label: 'Mallette costume' },
+  { id: 'umbrella', label: 'Parapluie' },
+  { id: 'flower', label: 'Fleur / Rose' },
   { id: 'phone', label: 'Téléphone' },
   { id: 'mic', label: 'Micro' },
   { id: 'bag', label: 'Sac à dos' },
 ];
 
+export const BOTTOM_STYLE_OPTIONS: { id: BottomStyle; label: string }[] = [
+  { id: 'pants', label: 'Pantalon' },
+  { id: 'suit_pants', label: 'Pantalon costume' },
+  { id: 'shorts', label: 'Culotte / Short' },
+  { id: 'skirt', label: 'Jupe' },
+  { id: 'dress', label: 'Robe longue' },
+  { id: 'wedding_dress', label: 'Robe de mariage' },
+];
+
+export const HAIR_COLOR_PALETTE = [
+  '#111827',
+  '#22150f',
+  '#451a03',
+  '#78350f',
+  '#b45309',
+  '#d97706',
+  '#fde047',
+  '#991b1b',
+  '#e5e7eb',
+  '#ec4899',
+];
+
+export const SHOE_PALETTE = [
+  '#111827',
+  '#1f2937',
+  '#f8fafc',
+  '#78350f',
+  '#b45309',
+  '#dc2626',
+  '#fbbf24',
+  '#ec4899',
+  '#1d4ed8',
+];
+
 export const PATTERN_OPTIONS: { id: ShirtPattern; label: string }[] = [
   { id: 'solid', label: 'Uni' },
-  { id: 'plaid', label: 'Carreaux' },
-  { id: 'stripes', label: 'Rayures' },
-  { id: 'wax', label: 'Wax' },
-  { id: 'sport', label: 'Sport' },
   { id: 'suit', label: 'Costume' },
+  { id: 'tuxedo', label: 'Smoking' },
   { id: 'blazer', label: 'Blazer' },
   { id: 'jacket', label: 'Veste' },
   { id: 'coat', label: 'Manteau' },
   { id: 'vest', label: 'Gilet' },
+  { id: 'wedding_dress', label: 'Robe mariée' },
+  { id: 'dress', label: 'Robe chic' },
+  { id: 'traditional', label: 'Traditionnel' },
   { id: 'hoodie', label: 'Hoodie' },
+  { id: 'polo', label: 'Polo' },
+  { id: 'tank', label: 'Débardeur' },
+  { id: 'plaid', label: 'Carreaux' },
+  { id: 'stripes', label: 'Rayures' },
+  { id: 'wax', label: 'Wax' },
+  { id: 'sport', label: 'Sport' },
   { id: 'chef', label: 'Boulanger' },
   { id: 'mayor', label: 'Maire' },
-  { id: 'royal', label: 'Roi' },
+  { id: 'royal', label: 'Roi / Reine' },
   { id: 'uniform', label: 'Uniforme' },
   { id: 'custom', label: 'Perso' },
 ];

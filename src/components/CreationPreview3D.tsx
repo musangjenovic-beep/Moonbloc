@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RotateCcw, RotateCw } from 'lucide-react';
-import { createCharacterRig } from '../three/models';
+import { type CharacterRig, createCharacterRig, disposeCharacterRig } from '../three/models';
 import { buildCustomPartsGroup } from '../three/sceneBuilder';
 import type { CharacterConfig, CustomAssetPart } from '../types/studio';
 
@@ -37,6 +37,7 @@ export function CreationPreview3D({
     camera: THREE.PerspectiveCamera;
     holder: THREE.Group;
     maxAniso: number;
+    activeRig: CharacterRig | null;
     disposables: (THREE.Material | THREE.BufferGeometry | THREE.Texture)[];
   } | null>(null);
 
@@ -45,12 +46,16 @@ export function CreationPreview3D({
     const container = containerRef.current;
     if (!container) return;
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    const renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      alpha: true,
+      powerPreference: 'high-performance',
+    });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.12;
+    renderer.toneMappingExposure = 1.1;
     renderer.setSize(container.clientWidth || 320, container.clientHeight || 320);
     container.appendChild(renderer.domElement);
 
@@ -63,13 +68,13 @@ export function CreationPreview3D({
       120
     );
 
-    const hemi = new THREE.HemisphereLight('#dbeafe', '#1e293b', 1.15);
+    const hemi = new THREE.HemisphereLight('#e0e7ff', '#1e293b', 1.2);
     scene.add(hemi);
 
     const sun = new THREE.DirectionalLight('#fff7ed', 1.65);
     sun.position.set(6, 10, 7);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(1024, 1024);
+    sun.shadow.mapSize.set(512, 512);
     sun.shadow.camera.near = 1;
     sun.shadow.camera.far = 32;
     const d = 8;
@@ -109,8 +114,8 @@ export function CreationPreview3D({
     const holder = new THREE.Group();
     scene.add(holder);
 
-    const maxAniso = renderer.capabilities.getMaxAnisotropy();
-    sceneRef.current = { scene, camera, holder, maxAniso, disposables: [] };
+    const maxAniso = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+    sceneRef.current = { scene, camera, holder, maxAniso, activeRig: null, disposables: [] };
 
     const handleResize = () => {
       if (!container) return;
@@ -134,7 +139,7 @@ export function CreationPreview3D({
 
       const s = stateRef.current;
       if (s.autoRotate && !s.dragging) {
-        s.yaw += dt * 0.45;
+        s.yaw += dt * 0.42;
       }
 
       const cosP = Math.cos(s.pitch);
@@ -154,6 +159,10 @@ export function CreationPreview3D({
       resizeObs.disconnect();
       const current = sceneRef.current;
       if (current) {
+        if (current.activeRig) {
+          disposeCharacterRig(current.activeRig);
+          current.activeRig = null;
+        }
         current.disposables.forEach((item) => item.dispose());
         current.disposables = [];
       }
@@ -174,9 +183,12 @@ export function CreationPreview3D({
     const ctx = sceneRef.current;
     if (!ctx) return;
 
-    // Clear previous meshes & dispose tracked resources
     while (ctx.holder.children.length > 0) {
       ctx.holder.remove(ctx.holder.children[0]);
+    }
+    if (ctx.activeRig) {
+      disposeCharacterRig(ctx.activeRig);
+      ctx.activeRig = null;
     }
     ctx.disposables.forEach((item) => item.dispose());
     ctx.disposables = [];
@@ -187,21 +199,7 @@ export function CreationPreview3D({
       rig.root.rotation.y = 0;
       rig.selectionRing.visible = false;
       ctx.holder.add(rig.root);
-
-      // Track textures & geometries/materials for disposal
-      rig.root.traverse((obj) => {
-        if ((obj as THREE.Mesh).isMesh) {
-          const mesh = obj as THREE.Mesh;
-          if (mesh.geometry) ctx.disposables.push(mesh.geometry);
-          const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-          mats.forEach((m) => ctx.disposables.push(m));
-        }
-      });
-      Object.values(rig.faceTextures).forEach((pair) => {
-        if (pair) {
-          ctx.disposables.push(pair.open, pair.blink);
-        }
-      });
+      ctx.activeRig = rig;
 
       const scale = Math.max(0.65, characterConfig.scale || 1);
       stateRef.current.targetY = 1.25 * scale;
@@ -251,7 +249,7 @@ export function CreationPreview3D({
   };
 
   return (
-    <div className="relative h-full min-h-[300px] w-full overflow-hidden rounded-xl border border-white/15 bg-gradient-to-b from-[#13213c] via-[#0d1629] to-[#080d17] select-none">
+    <div className="relative h-full min-h-[300px] w-full overflow-hidden rounded-xl border border-white/12 bg-gradient-to-b from-[#1e2636] via-[#141a26] to-[#0e121b] select-none">
       <div
         ref={containerRef}
         onPointerDown={handlePointerDown}

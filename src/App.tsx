@@ -45,10 +45,12 @@ import { TimelinePro } from './components/TimelinePro';
 import { VoiceSubtitleStudio } from './components/VoiceSubtitleStudio';
 import {
   ANIMATION_OPTIONS,
+  BOTTOM_STYLE_OPTIONS,
   CAMERA_PRESETS,
   DEFAULT_PROJECT,
   EXPRESSION_OPTIONS,
   GLASSES_OPTIONS,
+  HAIR_COLOR_PALETTE,
   HAIR_OPTIONS,
   HAT_OPTIONS,
   LIGHTING_OPTIONS,
@@ -58,6 +60,7 @@ import {
   SCENE_OPTIONS,
   SFX_CATALOG,
   SHIRT_PALETTE,
+  SHOE_PALETTE,
   SKIN_PALETTE,
   SUBTITLE_STYLE_OPTIONS,
   TRANSITION_OPTIONS,
@@ -3548,7 +3551,18 @@ export default function App() {
 
               {/* Skin & Hair */}
               <div>
-                <div className="mb-1 text-[10px] text-white/55">Peau</div>
+                <div className="mb-1 flex items-center justify-between text-[10px] text-white/55">
+                  <span>Peau</span>
+                  <label className="flex items-center gap-1 cursor-pointer">
+                    <span className="font-mono text-[9px] uppercase text-white/45">{selectedChar.skinColor}</span>
+                    <input
+                      type="color"
+                      value={selectedChar.skinColor}
+                      onChange={(e) => updateChar(selectedChar.id, { skinColor: e.target.value })}
+                      className="h-4 w-5 cursor-pointer rounded border border-white/20 bg-transparent p-0"
+                    />
+                  </label>
+                </div>
                 <div className="flex flex-wrap gap-1.5">
                   {SKIN_PALETTE.map((c) => (
                     <button
@@ -3634,7 +3648,13 @@ export default function App() {
                     <button
                       key={pt.id}
                       type="button"
-                      onClick={() => updateChar(selectedChar.id, { shirtPattern: pt.id })}
+                      onClick={() => {
+                        const patch: Partial<CharacterConfig> = { shirtPattern: pt.id };
+                        if (pt.id === 'wedding_dress') patch.bottomStyle = 'wedding_dress';
+                        else if (pt.id === 'dress') patch.bottomStyle = 'dress';
+                        else if (pt.id === 'suit' || pt.id === 'tuxedo') patch.bottomStyle = 'suit_pants';
+                        updateChar(selectedChar.id, patch);
+                      }}
                       className={`rounded border px-1 py-1 text-[10px] leading-tight cursor-pointer ${
                         selectedChar.shirtPattern === pt.id
                           ? 'border-amber-500 bg-amber-500/20 text-amber-200'
@@ -3647,8 +3667,44 @@ export default function App() {
                 </div>
               </div>
 
+              {/* Bottom / Culotte / Robe */}
               <div>
-                <div className="mb-1 text-[10px] text-white/55">Couleur du haut</div>
+                <div className="mb-1 text-[10px] text-white/55">Bas / Culotte / Robe</div>
+                <div className="grid grid-cols-3 gap-1">
+                  {BOTTOM_STYLE_OPTIONS.map((b) => {
+                    const active = (selectedChar.bottomStyle ?? 'pants') === b.id;
+                    return (
+                      <button
+                        key={b.id}
+                        type="button"
+                        onClick={() => updateChar(selectedChar.id, { bottomStyle: b.id })}
+                        className={`rounded border px-1 py-1 text-[10px] leading-tight cursor-pointer ${
+                          active
+                            ? 'border-amber-500 bg-amber-500/20 text-amber-200'
+                            : 'border-white/10 bg-white/[0.03] text-white/70 hover:text-white'
+                        }`}
+                      >
+                        {b.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Custom Color Pickers */}
+              <div>
+                <div className="mb-1 flex items-center justify-between text-[10px] text-white/55">
+                  <span>Couleur tenue principale</span>
+                  <label className="flex items-center gap-1 cursor-pointer">
+                    <span className="font-mono text-[9px] uppercase text-white/45">{selectedChar.shirtColor}</span>
+                    <input
+                      type="color"
+                      value={selectedChar.shirtColor}
+                      onChange={(e) => updateChar(selectedChar.id, { shirtColor: e.target.value })}
+                      className="h-4 w-5 cursor-pointer rounded border border-white/20 bg-transparent p-0"
+                    />
+                  </label>
+                </div>
                 <div className="flex flex-wrap gap-1.5">
                   {SHIRT_PALETTE.map((c) => (
                     <button
@@ -3663,7 +3719,44 @@ export default function App() {
               </div>
 
               <div>
-                <div className="mb-1 text-[10px] text-white/55">Pantalon</div>
+                <div className="mb-1 flex items-center justify-between text-[10px] text-white/55">
+                  <span>Accent / Cravate / Nœud</span>
+                  <label className="flex items-center gap-1 cursor-pointer">
+                    <span className="font-mono text-[9px] uppercase text-white/45">{selectedChar.shirtAccentColor || '#D97706'}</span>
+                    <input
+                      type="color"
+                      value={selectedChar.shirtAccentColor || '#D97706'}
+                      onChange={(e) => updateChar(selectedChar.id, { shirtAccentColor: e.target.value })}
+                      className="h-4 w-5 cursor-pointer rounded border border-white/20 bg-transparent p-0"
+                    />
+                  </label>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {SHIRT_PALETTE.slice(0, 10).map((c) => (
+                    <button
+                      key={`acc-${c}`}
+                      type="button"
+                      onClick={() => updateChar(selectedChar.id, { shirtAccentColor: c })}
+                      className={`h-4 w-4 rounded border cursor-pointer ${selectedChar.shirtAccentColor === c ? 'border-white scale-110' : 'border-white/20'}`}
+                      style={{ backgroundColor: c }}
+                    />
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <div className="mb-1 flex items-center justify-between text-[10px] text-white/55">
+                  <span>Bas / Robe / Culotte</span>
+                  <label className="flex items-center gap-1 cursor-pointer">
+                    <span className="font-mono text-[9px] uppercase text-white/45">{selectedChar.pantsColor}</span>
+                    <input
+                      type="color"
+                      value={selectedChar.pantsColor}
+                      onChange={(e) => updateChar(selectedChar.id, { pantsColor: e.target.value })}
+                      className="h-4 w-5 cursor-pointer rounded border border-white/20 bg-transparent p-0"
+                    />
+                  </label>
+                </div>
                 <div className="flex flex-wrap gap-1.5">
                   {PANTS_PALETTE.map((c) => (
                     <button
@@ -3674,6 +3767,53 @@ export default function App() {
                       style={{ backgroundColor: c }}
                     />
                   ))}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <div className="mb-1 flex items-center justify-between text-[10px] text-white/55">
+                    <span>Cheveux</span>
+                    <input
+                      type="color"
+                      value={selectedChar.hairColor}
+                      onChange={(e) => updateChar(selectedChar.id, { hairColor: e.target.value })}
+                      className="h-4 w-5 cursor-pointer rounded border border-white/20 bg-transparent p-0"
+                    />
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {HAIR_COLOR_PALETTE.slice(0, 6).map((c) => (
+                      <button
+                        key={`hc-${c}`}
+                        type="button"
+                        onClick={() => updateChar(selectedChar.id, { hairColor: c })}
+                        className={`h-4 w-4 rounded-full border cursor-pointer ${selectedChar.hairColor === c ? 'border-white scale-110' : 'border-white/20'}`}
+                        style={{ backgroundColor: c }}
+                      />
+                    ))}
+                  </div>
+                </div>
+                <div>
+                  <div className="mb-1 flex items-center justify-between text-[10px] text-white/55">
+                    <span>Chaussures</span>
+                    <input
+                      type="color"
+                      value={selectedChar.shoeColor}
+                      onChange={(e) => updateChar(selectedChar.id, { shoeColor: e.target.value })}
+                      className="h-4 w-5 cursor-pointer rounded border border-white/20 bg-transparent p-0"
+                    />
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {SHOE_PALETTE.slice(0, 6).map((c) => (
+                      <button
+                        key={`sc-${c}`}
+                        type="button"
+                        onClick={() => updateChar(selectedChar.id, { shoeColor: c })}
+                        className={`h-4 w-4 rounded-full border cursor-pointer ${selectedChar.shoeColor === c ? 'border-white scale-110' : 'border-white/20'}`}
+                        style={{ backgroundColor: c }}
+                      />
+                    ))}
+                  </div>
                 </div>
               </div>
             </div>

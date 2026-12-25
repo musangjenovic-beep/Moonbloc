@@ -480,6 +480,7 @@ export class StudioEngine {
           existing.config.shirtColor !== cfg.shirtColor ||
           existing.config.shirtAccentColor !== cfg.shirtAccentColor ||
           existing.config.shirtPattern !== cfg.shirtPattern ||
+          existing.config.bottomStyle !== cfg.bottomStyle ||
           existing.config.customShirtDataUrl !== cfg.customShirtDataUrl ||
           existing.config.pantsColor !== cfg.pantsColor ||
           existing.config.shoeColor !== cfg.shoeColor;

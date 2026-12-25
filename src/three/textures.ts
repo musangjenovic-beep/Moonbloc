@@ -330,54 +330,216 @@ export function createShirtTexture(
     ctx.textBaseline = 'middle';
     ctx.fillText('10', 128, 134);
   } else if (pattern === 'suit') {
-    // Tailored dark suit jacket with crisp white shirt V, silk tie, lapels & pocket square
+    // Upgraded tailored suit: crisp dark shading, notched lapels, structured white shirt, silk tie + gold clip, pocket square & double buttons
     ctx.fillStyle = primary;
     ctx.fillRect(0, 0, 256, 256);
-    // White dress shirt center V
+    const jacketShade = ctx.createLinearGradient(0, 0, 256, 0);
+    jacketShade.addColorStop(0, 'rgba(0,0,0,0.22)');
+    jacketShade.addColorStop(0.5, 'rgba(255,255,255,0.06)');
+    jacketShade.addColorStop(1, 'rgba(0,0,0,0.22)');
+    ctx.fillStyle = jacketShade;
+    ctx.fillRect(0, 0, 256, 256);
+    // Crisp white dress shirt center V
     ctx.fillStyle = '#f8fafc';
     ctx.beginPath();
-    ctx.moveTo(82, 0);
-    ctx.lineTo(174, 0);
-    ctx.lineTo(128, 128);
+    ctx.moveTo(86, 0);
+    ctx.lineTo(170, 0);
+    ctx.lineTo(128, 138);
     ctx.closePath();
     ctx.fill();
-    // Shirt collar points
-    ctx.strokeStyle = '#cbd5e1';
-    ctx.lineWidth = 4;
+    // Inner collar fold
+    ctx.fillStyle = '#e2e8f0';
     ctx.beginPath();
-    ctx.moveTo(92, 0); ctx.lineTo(128, 28); ctx.lineTo(164, 0);
-    ctx.stroke();
-    // Silk tie (uses accent or classic crimson)
-    ctx.fillStyle = accent || '#dc2626';
+    ctx.moveTo(92, 0); ctx.lineTo(128, 34); ctx.lineTo(116, 40); ctx.lineTo(86, 12); ctx.closePath(); ctx.fill();
     ctx.beginPath();
-    ctx.moveTo(116, 16);
-    ctx.lineTo(140, 16);
-    ctx.lineTo(134, 40);
-    ctx.lineTo(146, 122);
-    ctx.lineTo(128, 146);
-    ctx.lineTo(110, 122);
-    ctx.lineTo(122, 40);
+    ctx.moveTo(164, 0); ctx.lineTo(128, 34); ctx.lineTo(140, 40); ctx.lineTo(170, 12); ctx.closePath(); ctx.fill();
+    // Silk tie with knot & gold tie bar
+    const tieColor = accent || '#dc2626';
+    ctx.fillStyle = tieColor;
+    ctx.beginPath();
+    ctx.moveTo(117, 14);
+    ctx.lineTo(139, 14);
+    ctx.lineTo(134, 38);
+    ctx.lineTo(145, 118);
+    ctx.lineTo(128, 144);
+    ctx.lineTo(111, 118);
+    ctx.lineTo(122, 38);
     ctx.closePath();
     ctx.fill();
-    // Suit lapels (darker shade border)
-    ctx.fillStyle = 'rgba(0,0,0,0.28)';
+    ctx.fillStyle = '#fbbf24';
+    ctx.fillRect(114, 80, 28, 5);
+    // Sharp notched lapels
+    ctx.fillStyle = 'rgba(0,0,0,0.34)';
     ctx.beginPath();
-    ctx.moveTo(64, 0); ctx.lineTo(86, 0); ctx.lineTo(128, 134); ctx.lineTo(94, 118); ctx.closePath(); ctx.fill();
+    ctx.moveTo(58, 0); ctx.lineTo(88, 0); ctx.lineTo(128, 140); ctx.lineTo(86, 108); ctx.lineTo(96, 82); ctx.lineTo(66, 56); ctx.closePath(); ctx.fill();
     ctx.beginPath();
-    ctx.moveTo(192, 0); ctx.lineTo(170, 0); ctx.lineTo(128, 134); ctx.lineTo(162, 118); ctx.closePath(); ctx.fill();
-    // Center seam & buttons
-    ctx.strokeStyle = 'rgba(0,0,0,0.35)';
+    ctx.moveTo(198, 0); ctx.lineTo(168, 0); ctx.lineTo(128, 140); ctx.lineTo(170, 108); ctx.lineTo(160, 82); ctx.lineTo(190, 56); ctx.closePath(); ctx.fill();
+    // Center seam, stitching & metallic suit buttons
+    ctx.strokeStyle = 'rgba(0,0,0,0.45)';
     ctx.lineWidth = 4;
-    ctx.beginPath(); ctx.moveTo(128, 134); ctx.lineTo(128, 256); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(128, 140); ctx.lineTo(128, 256); ctx.stroke();
     ctx.fillStyle = '#fbbf24';
     for (const by of [158, 198]) {
       ctx.beginPath(); ctx.arc(114, by, 7, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#92400e';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
     }
-    // Chest pocket & white pocket square
+    // Side jetted pockets
+    ctx.fillStyle = 'rgba(0,0,0,0.38)';
+    ctx.fillRect(20, 186, 62, 12);
+    ctx.fillRect(174, 186, 62, 12);
+    // Breast pocket & crisp pocket square matching accent
     ctx.fillStyle = '#f8fafc';
-    ctx.beginPath(); ctx.moveTo(168, 92); ctx.lineTo(204, 92); ctx.lineTo(186, 74); ctx.closePath(); ctx.fill();
-    ctx.fillStyle = 'rgba(0,0,0,0.32)';
-    ctx.fillRect(164, 92, 46, 10);
+    ctx.beginPath(); ctx.moveTo(166, 94); ctx.lineTo(206, 94); ctx.lineTo(194, 72); ctx.lineTo(182, 82); ctx.lineTo(174, 74); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = tieColor;
+    ctx.fillRect(164, 93, 44, 4);
+    ctx.fillStyle = 'rgba(0,0,0,0.4)';
+    ctx.fillRect(164, 96, 44, 10);
+  } else if (pattern === 'tuxedo') {
+    // Black-tie formal tuxedo with satin shawl lapels, bow tie & pleated white shirt
+    ctx.fillStyle = primary || '#0f172a';
+    ctx.fillRect(0, 0, 256, 256);
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(86, 0); ctx.lineTo(170, 0); ctx.lineTo(128, 142); ctx.closePath(); ctx.fill();
+    // Pleats & black studs
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.lineWidth = 2;
+    for (const px of [106, 118, 138, 150]) {
+      ctx.beginPath(); ctx.moveTo(px, 24); ctx.lineTo(px, 118); ctx.stroke();
+    }
+    ctx.fillStyle = '#111827';
+    for (const sy of [66, 92, 116]) {
+      ctx.beginPath(); ctx.arc(128, sy, 4, 0, Math.PI * 2); ctx.fill();
+    }
+    // Satin bow tie
+    const bowCol = accent || '#dc2626';
+    ctx.fillStyle = bowCol;
+    ctx.beginPath();
+    ctx.moveTo(100, 14); ctx.lineTo(128, 28); ctx.lineTo(100, 42); ctx.closePath(); ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(156, 14); ctx.lineTo(128, 28); ctx.lineTo(156, 42); ctx.closePath(); ctx.fill();
+    ctx.fillRect(122, 20, 12, 16);
+    // Glossy shawl lapels
+    ctx.fillStyle = 'rgba(255,255,255,0.12)';
+    ctx.beginPath(); ctx.moveTo(60, 0); ctx.lineTo(86, 0); ctx.lineTo(128, 144); ctx.lineTo(96, 120); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(196, 0); ctx.lineTo(170, 0); ctx.lineTo(128, 144); ctx.lineTo(160, 120); ctx.closePath(); ctx.fill();
+    // Cummerbund waist band
+    ctx.fillStyle = bowCol;
+    ctx.fillRect(0, 212, 256, 44);
+    // Pocket square
+    ctx.fillStyle = bowCol;
+    ctx.beginPath(); ctx.moveTo(168, 92); ctx.lineTo(204, 92); ctx.lineTo(186, 72); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#020617';
+    ctx.fillRect(166, 92, 40, 10);
+  } else if (pattern === 'dress') {
+    // Elegant evening / chic dress bodice with sweetheart neckline, waist sash & pleats
+    ctx.fillStyle = primary;
+    ctx.fillRect(0, 0, 256, 256);
+    // Sweetheart sheen neckline
+    ctx.fillStyle = 'rgba(255,255,255,0.14)';
+    ctx.beginPath(); ctx.arc(98, 22, 40, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(158, 22, 40, 0, Math.PI * 2); ctx.fill();
+    // Soft drape folds
+    ctx.fillStyle = 'rgba(0,0,0,0.08)';
+    for (let x = 28; x < 256; x += 48) {
+      ctx.fillRect(x, 42, 12, 214);
+    }
+    // Satin waist ribbon / belt
+    ctx.fillStyle = accent || '#fbbf24';
+    ctx.fillRect(0, 198, 256, 28);
+    ctx.fillStyle = '#ffffff';
+    ctx.globalAlpha = 0.7;
+    ctx.fillRect(0, 198, 256, 4);
+    ctx.globalAlpha = 1;
+    // Center gem brooch
+    ctx.fillStyle = '#f8fafc';
+    ctx.beginPath(); ctx.arc(128, 212, 10, 0, Math.PI * 2); ctx.fill();
+  } else if (pattern === 'wedding_dress') {
+    // Ivory/white bridal lace corset bodice with pearl neckline & satin waist sash
+    ctx.fillStyle = primary || '#fffdf7';
+    ctx.fillRect(0, 0, 256, 256);
+    // Soft satin sheen
+    const sheen = ctx.createLinearGradient(0, 0, 256, 256);
+    sheen.addColorStop(0, 'rgba(255,255,255,0.55)');
+    sheen.addColorStop(0.5, 'rgba(226,232,240,0.22)');
+    sheen.addColorStop(1, 'rgba(255,255,255,0.4)');
+    ctx.fillStyle = sheen;
+    ctx.fillRect(0, 0, 256, 256);
+    // Delicate floral lace motif on chest
+    ctx.strokeStyle = 'rgba(203,213,225,0.8)';
+    ctx.lineWidth = 2.5;
+    for (let x = 24; x < 240; x += 36) {
+      for (let y = 34; y < 185; y += 36) {
+        ctx.beginPath(); ctx.arc(x, y, 10, 0, Math.PI * 2); ctx.stroke();
+        ctx.beginPath(); ctx.arc(x + 18, y + 18, 6, 0, Math.PI * 2); ctx.stroke();
+      }
+    }
+    // Pearl collar arc
+    ctx.fillStyle = '#f1f5f9';
+    for (let i = 0; i <= 10; i++) {
+      const t = i / 10;
+      const px = 44 + t * 168;
+      const py = 18 + Math.sin(t * Math.PI) * 28;
+      ctx.beginPath(); ctx.arc(px, py, 6, 0, Math.PI * 2); ctx.fill();
+    }
+    // Corset V seam lines
+    ctx.strokeStyle = 'rgba(148,163,184,0.45)';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(92, 32); ctx.lineTo(106, 200); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(164, 32); ctx.lineTo(150, 200); ctx.stroke();
+    // Waist satin sash + crystal clasp
+    ctx.fillStyle = accent || '#e2e8f0';
+    ctx.fillRect(0, 198, 256, 28);
+    ctx.fillStyle = '#f8fafc';
+    ctx.beginPath(); ctx.arc(128, 212, 11, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  } else if (pattern === 'traditional') {
+    // Rich embroidered ceremonial boubou / kaftan with ornate gold collar V
+    ctx.fillStyle = primary;
+    ctx.fillRect(0, 0, 256, 256);
+    const emb = accent || '#fbbf24';
+    ctx.strokeStyle = emb;
+    ctx.fillStyle = emb;
+    ctx.lineWidth = 10;
+    ctx.beginPath();
+    ctx.moveTo(64, 0); ctx.lineTo(128, 128); ctx.lineTo(192, 0);
+    ctx.stroke();
+    ctx.lineWidth = 5;
+    ctx.strokeRect(112, 124, 32, 92);
+    // Ornamental diamond embroidery pattern
+    for (let y = 18; y < 236; y += 34) {
+      ctx.fillRect(28, y, 16, 8);
+      ctx.fillRect(212, y, 16, 8);
+    }
+    // Bottom embroidered trim band
+    ctx.fillRect(0, 224, 256, 18);
+  } else if (pattern === 'polo') {
+    // Smart casual polo shirt with collar & 2-button placket
+    ctx.fillStyle = primary;
+    ctx.fillRect(0, 0, 256, 256);
+    ctx.fillStyle = accent || '#f8fafc';
+    ctx.fillRect(0, 0, 256, 22);
+    ctx.fillRect(110, 0, 36, 98);
+    ctx.fillStyle = '#0f172a';
+    for (const by of [42, 74]) {
+      ctx.beginPath(); ctx.arc(128, by, 5, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.fillStyle = accent || '#f8fafc';
+    ctx.fillRect(0, 236, 256, 12);
+  } else if (pattern === 'tank') {
+    // Sporty sleeveless tank top with center stripe
+    ctx.fillStyle = primary;
+    ctx.fillRect(0, 0, 256, 256);
+    ctx.fillStyle = accent || '#f8fafc';
+    ctx.fillRect(0, 0, 256, 14);
+    ctx.fillRect(116, 48, 24, 152);
+    ctx.fillStyle = 'rgba(0,0,0,0.22)';
+    ctx.fillRect(0, 0, 24, 82);
+    ctx.fillRect(232, 0, 24, 82);
   } else if (pattern === 'blazer') {
     // Open smart-casual blazer over crisp inner t-shirt
     ctx.fillStyle = primary;

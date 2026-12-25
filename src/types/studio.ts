@@ -71,9 +71,49 @@ export type HairStyle =
   | 'afro'
   | 'dreads';
 
-export type HatType = 'none' | 'cap' | 'bucket' | 'crown' | 'chef_hat' | 'bowler';
-export type GlassesType = 'none' | 'sunglasses' | 'round';
-export type PropType = 'none' | 'phone' | 'mic' | 'bag';
+export type HatType =
+  | 'none'
+  | 'cap'
+  | 'bucket'
+  | 'crown'
+  | 'royal_crown'
+  | 'tiara'
+  | 'veil'
+  | 'chef_hat'
+  | 'bowler'
+  | 'beret'
+  | 'fedora'
+  | 'headband';
+
+export type GlassesType =
+  | 'none'
+  | 'sunglasses'
+  | 'round'
+  | 'aviator'
+  | 'cat_eye'
+  | 'square'
+  | 'pixel'
+  | 'heart'
+  | 'visor';
+
+export type PropType =
+  | 'none'
+  | 'phone'
+  | 'mic'
+  | 'bag'
+  | 'bouquet'
+  | 'scepter'
+  | 'briefcase'
+  | 'umbrella'
+  | 'flower';
+
+export type BottomStyle =
+  | 'pants'
+  | 'suit_pants'
+  | 'shorts'
+  | 'skirt'
+  | 'dress'
+  | 'wedding_dress';
 
 export type ShirtPattern =
   | 'solid'
@@ -82,11 +122,17 @@ export type ShirtPattern =
   | 'wax'
   | 'sport'
   | 'suit'
+  | 'tuxedo'
   | 'blazer'
   | 'jacket'
   | 'coat'
   | 'vest'
   | 'hoodie'
+  | 'polo'
+  | 'tank'
+  | 'dress'
+  | 'wedding_dress'
+  | 'traditional'
   | 'chef'
   | 'mayor'
   | 'royal'
@@ -239,6 +285,7 @@ export interface CharacterConfig {
   shirtAccentColor: string;
   shirtPattern: ShirtPattern;
   customShirtDataUrl?: string;
+  bottomStyle?: BottomStyle;
   pantsColor: string;
   shoeColor: string;
   animation: AnimationType;

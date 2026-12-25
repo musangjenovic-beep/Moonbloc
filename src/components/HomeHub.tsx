@@ -77,11 +77,18 @@ export function HomeHub({
   };
 
   return (
-    <div className="relative flex h-screen w-screen overflow-hidden text-[#F1F3F6]">
-      <VantaSkyBackground />
+    <div
+      className="relative flex h-screen w-screen overflow-hidden text-[#F1F3F6]"
+      style={
+        tab === 'creation'
+          ? { background: 'linear-gradient(155deg, #0d111a 0%, #151d2d 55%, #0e131d 100%)' }
+          : undefined
+      }
+    >
+      {tab !== 'creation' && <VantaSkyBackground />}
 
       {/* Docked Left Studio Sidebar */}
-      <aside className="relative z-10 flex w-60 shrink-0 flex-col border-r border-white/15 bg-[#0b1322]/65 backdrop-blur-md p-4">
+      <aside className={`relative z-10 flex w-60 shrink-0 flex-col border-r border-white/15 p-4 ${tab === 'creation' ? 'bg-[#0b101b]/95' : 'bg-[#0b1322]/65 backdrop-blur-md'}`}>
         <div className="mb-6 flex items-center gap-2.5 px-2">
           <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-500 text-[#111318]">
             <Clapperboard className="h-4.5 w-4.5" />

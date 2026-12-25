@@ -7,28 +7,33 @@ import {
   Plus,
   RotateCcw,
   Save,
+  Sparkles,
   Trash2,
   User,
 } from 'lucide-react';
 import {
   ASSET_BLUEPRINTS,
+  BOTTOM_STYLE_OPTIONS,
   CUSTOM_ASSET_COLORS,
   CUSTOM_PART_MATERIALS,
   CUSTOM_PART_SHAPES,
   EXPRESSION_OPTIONS,
   GLASSES_OPTIONS,
+  HAIR_COLOR_PALETTE,
   HAIR_OPTIONS,
   HAT_OPTIONS,
   PANTS_PALETTE,
   PATTERN_OPTIONS,
   PROP_OPTIONS,
   SHIRT_PALETTE,
+  SHOE_PALETTE,
   SKIN_PALETTE,
   cloneBlueprintParts,
   createNewCharacter,
 } from '../data/presets';
 import { CreationPreview3D } from './CreationPreview3D';
 import type {
+  BottomStyle,
   CharacterConfig,
   CustomAssetCategory,
   CustomAssetMaterial,
@@ -49,6 +54,122 @@ interface CreationStudioProps {
 
 type CreationKind = 'character' | 'house' | 'object';
 
+const QUICK_LOOKS: {
+  id: string;
+  label: string;
+  swatch: string;
+  patch: Partial<CharacterConfig>;
+}[] = [
+  {
+    id: 'bride',
+    label: 'Mariée',
+    swatch: '#fffdf7',
+    patch: {
+      name: 'Mariée',
+      shirtPattern: 'wedding_dress',
+      bottomStyle: 'wedding_dress',
+      shirtColor: '#fffdf7',
+      shirtAccentColor: '#e2e8f0',
+      pantsColor: '#fffdf7',
+      shoeColor: '#f8fafc',
+      hat: 'veil',
+      glasses: 'none',
+      prop: 'bouquet',
+      expression: 'love',
+    },
+  },
+  {
+    id: 'groom',
+    label: 'Marié / Costume',
+    swatch: '#1e293b',
+    patch: {
+      name: 'Marié',
+      shirtPattern: 'suit',
+      bottomStyle: 'suit_pants',
+      shirtColor: '#1e293b',
+      shirtAccentColor: '#dc2626',
+      pantsColor: '#111827',
+      shoeColor: '#111827',
+      hat: 'none',
+      glasses: 'none',
+      prop: 'flower',
+      expression: 'happy',
+    },
+  },
+  {
+    id: 'tux',
+    label: 'Smoking chic',
+    swatch: '#09090b',
+    patch: {
+      name: 'Gentleman',
+      shirtPattern: 'tuxedo',
+      bottomStyle: 'suit_pants',
+      shirtColor: '#0f172a',
+      shirtAccentColor: '#b91c1c',
+      pantsColor: '#09090b',
+      shoeColor: '#09090b',
+      hat: 'fedora',
+      glasses: 'aviator',
+      prop: 'briefcase',
+      expression: 'cool',
+    },
+  },
+  {
+    id: 'royal',
+    label: 'Roi / Reine',
+    swatch: '#7e22ce',
+    patch: {
+      name: 'Souverain',
+      shirtPattern: 'royal',
+      bottomStyle: 'pants',
+      shirtColor: '#6d28d9',
+      shirtAccentColor: '#fbbf24',
+      pantsColor: '#312e81',
+      shoeColor: '#fbbf24',
+      hat: 'royal_crown',
+      glasses: 'none',
+      prop: 'scepter',
+      expression: 'happy',
+    },
+  },
+  {
+    id: 'summer',
+    label: 'Été / Culotte',
+    swatch: '#0284c7',
+    patch: {
+      name: 'Été cool',
+      shirtPattern: 'polo',
+      bottomStyle: 'shorts',
+      shirtColor: '#0284c7',
+      shirtAccentColor: '#f8fafc',
+      pantsColor: '#d97706',
+      shoeColor: '#f8fafc',
+      hat: 'cap',
+      glasses: 'sunglasses',
+      prop: 'phone',
+      expression: 'happy',
+    },
+  },
+  {
+    id: 'princess',
+    label: 'Robe chic',
+    swatch: '#ec4899',
+    patch: {
+      name: 'Princesse',
+      shirtPattern: 'dress',
+      bottomStyle: 'dress',
+      shirtColor: '#db2777',
+      shirtAccentColor: '#fbbf24',
+      pantsColor: '#db2777',
+      shoeColor: '#fbbf24',
+      hat: 'tiara',
+      glasses: 'heart',
+      prop: 'flower',
+      expression: 'excited',
+    },
+  },
+];
+
 function makeFreshCharacter(): CharacterConfig {
   const base = createNewCharacter(Math.floor(Math.random() * 8));
   return {
@@ -57,6 +178,7 @@ function makeFreshCharacter(): CharacterConfig {
     name: 'Nouveau perso',
     x: 0,
     z: 0,
+    bottomStyle: 'pants',
     animation: 'idle',
   };
 }
@@ -73,6 +195,51 @@ function makeFreshAsset(category: CustomAssetCategory): {
     primaryColor: bp.primaryColor,
     parts: cloneBlueprintParts(bp),
   };
+}
+
+interface ColorFieldProps {
+  label: string;
+  value: string;
+  palette: string[];
+  onChange: (color: string) => void;
+}
+
+function ColorField({ label, value, palette, onChange }: ColorFieldProps) {
+  return (
+    <div>
+      <div className="mb-1.5 flex items-center justify-between gap-2">
+        <span className="text-[10px] font-semibold uppercase tracking-wider text-white/60">
+          {label}
+        </span>
+        <label className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-black/40 px-1.5 py-0.5 text-[10px] text-white/80 cursor-pointer hover:border-amber-400/60">
+          <input
+            type="color"
+            value={/^#[0-9a-f]{6}$/i.test(value) ? value : '#f59e0b'}
+            onChange={(e) => onChange(e.target.value)}
+            aria-label={`Choisir ${label}`}
+            className="h-4 w-5 cursor-pointer border-0 bg-transparent p-0"
+          />
+          <span className="font-mono uppercase">{value}</span>
+        </label>
+      </div>
+      <div className="flex flex-wrap gap-1.5">
+        {palette.map((c) => (
+          <button
+            key={c}
+            type="button"
+            onClick={() => onChange(c)}
+            aria-label={`${label} ${c}`}
+            className={`h-5 w-5 rounded border cursor-pointer ${
+              value.toLowerCase() === c.toLowerCase()
+                ? 'border-white scale-110 ring-1 ring-amber-400'
+                : 'border-white/20'
+            }`}
+            style={{ backgroundColor: c }}
+          />
+        ))}
+      </div>
+    </div>
+  );
 }
 
 export function CreationStudio({
@@ -121,6 +288,49 @@ export function CreationStudio({
     setCharDraft((prev) => ({ ...prev, ...patch }));
   };
 
+  const handleSelectPattern = (pattern: CharacterConfig['shirtPattern']) => {
+    if (pattern === 'wedding_dress') {
+      updateChar({
+        shirtPattern: pattern,
+        bottomStyle: 'wedding_dress',
+        shirtColor: '#fffdf7',
+        pantsColor: '#fffdf7',
+        shirtAccentColor: '#e2e8f0',
+      });
+    } else if (pattern === 'dress') {
+      updateChar({
+        shirtPattern: pattern,
+        bottomStyle: 'dress',
+        pantsColor: charDraft.shirtColor,
+      });
+    } else if (pattern === 'suit' || pattern === 'tuxedo') {
+      updateChar({
+        shirtPattern: pattern,
+        bottomStyle: 'suit_pants',
+      });
+    } else {
+      updateChar({ shirtPattern: pattern });
+    }
+  };
+
+  const handleSelectBottom = (bottomStyle: BottomStyle) => {
+    if (bottomStyle === 'wedding_dress') {
+      updateChar({
+        bottomStyle,
+        shirtPattern: 'wedding_dress',
+        shirtColor: '#fffdf7',
+        pantsColor: '#fffdf7',
+      });
+    } else if (bottomStyle === 'dress') {
+      updateChar({
+        bottomStyle,
+        shirtPattern: charDraft.shirtPattern === 'wedding_dress' ? 'dress' : charDraft.shirtPattern,
+      });
+    } else {
+      updateChar({ bottomStyle });
+    }
+  };
+
   const handleResetChar = () => {
     setCharDraft(makeFreshCharacter());
     setEditingCharId(null);
@@ -141,7 +351,10 @@ export function CreationStudio({
 
   const handleLoadChar = (rec: SavedCharacterRecord) => {
     setKind('character');
-    setCharDraft(JSON.parse(JSON.stringify(rec.config)));
+    setCharDraft({
+      bottomStyle: 'pants',
+      ...JSON.parse(JSON.stringify(rec.config)),
+    });
     setEditingCharId(rec.id);
   };
 
@@ -241,7 +454,7 @@ export function CreationStudio({
     <div className="space-y-6">
       {/* Sub-navigation: Character / House / Object */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex rounded-xl border border-white/15 bg-[#0b1322]/75 p-1 backdrop-blur-md">
+        <div className="inline-flex rounded-xl border border-white/15 bg-[#101622] p-1">
           {[
             { id: 'character' as const, label: 'Personnage', icon: User, count: savedCharacters.length },
             { id: 'house' as const, label: 'Maison / Bâtiment', icon: Home, count: savedAssets.filter((a) => a.category === 'house').length },
@@ -280,8 +493,8 @@ export function CreationStudio({
       {/* Main Split Workspace: Live 3D Preview + Customizer */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
         {/* Left: 3D Preview + Name + Save Bar */}
-        <div className="flex flex-col gap-3 lg:col-span-6">
-          <div className="h-[360px] lg:h-[430px]">
+        <div className="flex flex-col gap-3 lg:col-span-5">
+          <div className="h-[360px] lg:h-[480px]">
             <CreationPreview3D
               mode={kind === 'character' ? 'character' : 'asset'}
               characterConfig={kind === 'character' ? charDraft : undefined}
@@ -289,7 +502,7 @@ export function CreationStudio({
             />
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-white/15 bg-[#0d1424]/80 p-3 backdrop-blur-md">
+          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-white/15 bg-[#101622] p-3">
             <input
               type="text"
               value={kind === 'character' ? charDraft.name : assetName}
@@ -305,15 +518,11 @@ export function CreationStudio({
                   ? 'Nom de la maison / bâtiment'
                   : 'Nom de l’objet'
               }
-              className="min-w-[160px] flex-1 rounded-lg border border-white/15 bg-black/40 px-3 py-2 text-xs text-white placeholder:text-white/40 focus:border-amber-500 focus:outline-none"
+              className="min-w-[140px] flex-1 rounded-lg border border-white/15 bg-black/40 px-3 py-2 text-xs text-white placeholder:text-white/40 focus:border-amber-500 focus:outline-none"
             />
             <button
               type="button"
-              onClick={() =>
-                kind === 'character'
-                  ? handleResetChar()
-                  : switchKind(kind)
-              }
+              onClick={() => (kind === 'character' ? handleResetChar() : switchKind(kind))}
               title="Nouveau modèle"
               className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.06] px-3 text-xs font-medium text-white/80 hover:bg-white/[0.12] hover:text-white cursor-pointer"
             >
@@ -335,20 +544,44 @@ export function CreationStudio({
           </div>
         </div>
 
-        {/* Right: Controls Panel */}
-        <div className="max-h-[505px] overflow-y-auto studio-scroll rounded-xl border border-white/15 bg-[#0d1424]/85 p-4 backdrop-blur-md lg:col-span-6 space-y-4 text-xs">
+        {/* Right: Controls Panel (solid dark card, zero blur for max FPS) */}
+        <div className="max-h-[560px] overflow-y-auto studio-scroll rounded-xl border border-white/15 bg-[#101622] p-4 lg:col-span-7 space-y-4 text-xs">
           {kind === 'character' ? (
             <>
+              {/* Quick looks */}
               <div>
-                <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-white/55">
-                  Tenue &amp; style ({PATTERN_OPTIONS.length})
+                <div className="mb-1.5 inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-amber-300/85">
+                  <Sparkles className="h-3 w-3" /> Styles rapides
                 </div>
-                <div className="grid max-h-36 grid-cols-3 gap-1 overflow-y-auto studio-scroll pr-0.5 sm:grid-cols-4">
+                <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6">
+                  {QUICK_LOOKS.map((look) => (
+                    <button
+                      key={look.id}
+                      type="button"
+                      onClick={() => updateChar(look.patch)}
+                      className="flex flex-col items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] hover:border-amber-400/70 hover:bg-amber-500/10 px-1.5 py-2 text-[10px] font-medium text-white/85 cursor-pointer"
+                    >
+                      <span
+                        className="h-4 w-4 rounded-full border border-white/30"
+                        style={{ backgroundColor: look.swatch }}
+                      />
+                      <span className="truncate w-full text-center">{look.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Outfit / Top */}
+              <div className="border-t border-white/10 pt-3">
+                <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-white/60">
+                  Tenue &amp; haut ({PATTERN_OPTIONS.length})
+                </div>
+                <div className="grid max-h-40 grid-cols-3 gap-1 overflow-y-auto studio-scroll pr-0.5 sm:grid-cols-4">
                   {PATTERN_OPTIONS.map((pt) => (
                     <button
                       key={pt.id}
                       type="button"
-                      onClick={() => updateChar({ shirtPattern: pt.id })}
+                      onClick={() => handleSelectPattern(pt.id)}
                       className={`rounded-md border px-1.5 py-1.5 text-[10px] leading-tight cursor-pointer ${
                         charDraft.shirtPattern === pt.id
                           ? 'border-amber-500 bg-amber-500/20 text-amber-200 font-semibold'
@@ -361,9 +594,36 @@ export function CreationStudio({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              {/* Bottom / Dress / Shorts / Skirt */}
+              <div className="border-t border-white/10 pt-3">
+                <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-white/60">
+                  Bas / Culotte / Robe
+                </div>
+                <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                  {BOTTOM_STYLE_OPTIONS.map((b) => {
+                    const active = (charDraft.bottomStyle ?? 'pants') === b.id;
+                    return (
+                      <button
+                        key={b.id}
+                        type="button"
+                        onClick={() => handleSelectBottom(b.id)}
+                        className={`rounded-md border px-2 py-1.5 text-[10px] font-medium cursor-pointer ${
+                          active
+                            ? 'border-sky-400 bg-sky-500/20 text-sky-200 font-semibold'
+                            : 'border-white/10 bg-white/[0.04] text-white/75 hover:text-white'
+                        }`}
+                      >
+                        {b.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Accessories selectors */}
+              <div className="grid grid-cols-2 gap-3 border-t border-white/10 pt-3 sm:grid-cols-3">
                 <div>
-                  <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-white/55">
+                  <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-white/60">
                     Coiffure
                   </label>
                   <select
@@ -377,8 +637,8 @@ export function CreationStudio({
                   </select>
                 </div>
                 <div>
-                  <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-white/55">
-                    Chapeau
+                  <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-white/60">
+                    Couronne / Chapeau
                   </label>
                   <select
                     value={charDraft.hat}
@@ -391,7 +651,7 @@ export function CreationStudio({
                   </select>
                 </div>
                 <div>
-                  <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-white/55">
+                  <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-white/60">
                     Lunettes
                   </label>
                   <select
@@ -405,8 +665,8 @@ export function CreationStudio({
                   </select>
                 </div>
                 <div>
-                  <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-white/55">
-                    Accessoire
+                  <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-white/60">
+                    Accessoire main
                   </label>
                   <select
                     value={charDraft.prop}
@@ -418,11 +678,8 @@ export function CreationStudio({
                     ))}
                   </select>
                 </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-white/55">
+                  <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-white/60">
                     Expression
                   </label>
                   <select
@@ -436,9 +693,9 @@ export function CreationStudio({
                   </select>
                 </div>
                 <div>
-                  <div className="mb-1 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-white/55">
+                  <div className="mb-1 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-white/60">
                     <span>Taille</span>
-                    <span className="font-mono text-white/80">{charDraft.scale.toFixed(2)}×</span>
+                    <span className="font-mono text-white/85">{charDraft.scale.toFixed(2)}×</span>
                   </div>
                   <input
                     type="range"
@@ -452,55 +709,44 @@ export function CreationStudio({
                 </div>
               </div>
 
-              <div>
-                <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-white/55">
-                  Peau
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {SKIN_PALETTE.map((c) => (
-                    <button
-                      key={c}
-                      type="button"
-                      onClick={() => updateChar({ skinColor: c })}
-                      className={`h-6 w-6 rounded-md border cursor-pointer ${charDraft.skinColor === c ? 'border-white scale-110' : 'border-white/20'}`}
-                      style={{ backgroundColor: c }}
-                    />
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-white/55">
-                  Couleur principale de tenue
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {SHIRT_PALETTE.map((c) => (
-                    <button
-                      key={c}
-                      type="button"
-                      onClick={() => updateChar({ shirtColor: c })}
-                      className={`h-6 w-6 rounded-md border cursor-pointer ${charDraft.shirtColor === c ? 'border-white scale-110' : 'border-white/20'}`}
-                      style={{ backgroundColor: c }}
-                    />
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-white/55">
-                  Pantalon
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {PANTS_PALETTE.map((c) => (
-                    <button
-                      key={c}
-                      type="button"
-                      onClick={() => updateChar({ pantsColor: c })}
-                      className={`h-6 w-6 rounded-md border cursor-pointer ${charDraft.pantsColor === c ? 'border-white scale-110' : 'border-white/20'}`}
-                      style={{ backgroundColor: c }}
-                    />
-                  ))}
-                </div>
+              {/* Free Color Pickers + Swatches */}
+              <div className="space-y-3 border-t border-white/10 pt-3">
+                <ColorField
+                  label="Couleur de tenue principale"
+                  value={charDraft.shirtColor}
+                  palette={SHIRT_PALETTE}
+                  onChange={(c) => updateChar({ shirtColor: c })}
+                />
+                <ColorField
+                  label="Couleur secondaire / Accent (cravate, nœud, chapeau…)"
+                  value={charDraft.shirtAccentColor}
+                  palette={SHIRT_PALETTE}
+                  onChange={(c) => updateChar({ shirtAccentColor: c })}
+                />
+                <ColorField
+                  label="Bas / Robe / Culotte"
+                  value={charDraft.pantsColor}
+                  palette={PANTS_PALETTE}
+                  onChange={(c) => updateChar({ pantsColor: c })}
+                />
+                <ColorField
+                  label="Peau"
+                  value={charDraft.skinColor}
+                  palette={SKIN_PALETTE}
+                  onChange={(c) => updateChar({ skinColor: c })}
+                />
+                <ColorField
+                  label="Cheveux"
+                  value={charDraft.hairColor}
+                  palette={HAIR_COLOR_PALETTE}
+                  onChange={(c) => updateChar({ hairColor: c })}
+                />
+                <ColorField
+                  label="Chaussures"
+                  value={charDraft.shoeColor}
+                  palette={SHOE_PALETTE}
+                  onChange={(c) => updateChar({ shoeColor: c })}
+                />
               </div>
             </>
           ) : (
@@ -657,30 +903,12 @@ export function CreationStudio({
                     </div>
                   </div>
 
-                  <div>
-                    <div className="mb-1 flex items-center justify-between text-[10px] text-white/55">
-                      <span>Couleur</span>
-                      <input
-                        type="color"
-                        value={selectedPart.color}
-                        onChange={(e) => updatePart(selectedPart.id, { color: e.target.value })}
-                        className="h-5 w-8 cursor-pointer rounded border border-white/20 bg-transparent"
-                      />
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {CUSTOM_ASSET_COLORS.map((c) => (
-                        <button
-                          key={c}
-                          type="button"
-                          onClick={() => updatePart(selectedPart.id, { color: c })}
-                          className={`h-5 w-5 rounded border cursor-pointer ${
-                            selectedPart.color === c ? 'border-white scale-110' : 'border-white/20'
-                          }`}
-                          style={{ backgroundColor: c }}
-                        />
-                      ))}
-                    </div>
-                  </div>
+                  <ColorField
+                    label="Couleur de la pièce"
+                    value={selectedPart.color}
+                    palette={CUSTOM_ASSET_COLORS}
+                    onChange={(c) => updatePart(selectedPart.id, { color: c })}
+                  />
 
                   <div className="grid grid-cols-3 gap-2">
                     {[
@@ -754,7 +982,7 @@ export function CreationStudio({
 
         {kind === 'character' ? (
           savedCharacters.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-white/20 bg-[#0b1322]/45 p-6 text-center text-xs text-white/60">
+            <div className="rounded-xl border border-dashed border-white/20 bg-[#101622] p-6 text-center text-xs text-white/60">
               Personnalisez votre personnage ci-dessus puis cliquez sur « Enregistrer ».
             </div>
           ) : (
@@ -762,7 +990,7 @@ export function CreationStudio({
               {savedCharacters.map((rec) => (
                 <div
                   key={rec.id}
-                  className="flex flex-col rounded-xl border border-white/15 bg-[#0d1424]/80 p-3 backdrop-blur-md"
+                  className="flex flex-col rounded-xl border border-white/15 bg-[#101622] p-3"
                 >
                   <div className="mb-2 flex h-16 items-center justify-center rounded-lg bg-[#080d17]">
                     <div className="flex flex-col items-center">
@@ -771,7 +999,10 @@ export function CreationStudio({
                     </div>
                   </div>
                   <div className="truncate text-xs font-semibold text-white">{rec.name}</div>
-                  <div className="mb-2 text-[10px] text-white/45">{rec.config.shirtPattern}</div>
+                  <div className="mb-2 text-[10px] text-white/45">
+                    {rec.config.shirtPattern}
+                    {rec.config.bottomStyle && rec.config.bottomStyle !== 'pants' ? ` · ${rec.config.bottomStyle}` : ''}
+                  </div>
                   <div className="mt-auto flex items-center gap-1">
                     <button
                       type="button"
@@ -794,7 +1025,7 @@ export function CreationStudio({
             </div>
           )
         ) : visibleAssets.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-white/20 bg-[#0b1322]/45 p-6 text-center text-xs text-white/60">
+          <div className="rounded-xl border border-dashed border-white/20 bg-[#101622] p-6 text-center text-xs text-white/60">
             Assemblez vos pièces 3D ci-dessus puis cliquez sur « Enregistrer » pour réutiliser ce modèle dans toutes vos scènes.
           </div>
         ) : (
@@ -802,7 +1033,7 @@ export function CreationStudio({
             {visibleAssets.map((rec) => (
               <div
                 key={rec.id}
-                className="flex flex-col rounded-xl border border-white/15 bg-[#0d1424]/80 p-3 backdrop-blur-md"
+                className="flex flex-col rounded-xl border border-white/15 bg-[#101622] p-3"
               >
                 <div className="mb-2 flex h-16 items-center justify-center rounded-lg bg-[#080d17]">
                   {rec.category === 'house' ? (
