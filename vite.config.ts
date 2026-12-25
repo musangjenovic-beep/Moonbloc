@@ -288,12 +288,6 @@ function legacyCssCompatPlugin(): Plugin {
   return {
     name: 'legacy-css-compat',
     enforce: 'post',
-    transform(code, id) {
-      if (id.split('?')[0].endsWith('.css') && (code.includes('@layer') || code.includes('oklch(') || code.includes('oklab('))) {
-        return { code: makeCssLegacyCompatible(code), map: null };
-      }
-      return null;
-    },
     generateBundle(_, bundle) {
       for (const item of Object.values(bundle)) {
         if (item.type === 'asset' && item.fileName.endsWith('.css') && typeof item.source === 'string') {

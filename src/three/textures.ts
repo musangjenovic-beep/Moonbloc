@@ -28,69 +28,109 @@ function finalizeColorTexture(
 }
 
 export function createSkyGradientTexture(mood: LightingMood): THREE.CanvasTexture {
-  const [canvas, ctx] = makeCanvas(512, 512);
+  const [canvas, ctx] = makeCanvas(1024, 512);
   const grad = ctx.createLinearGradient(0, 0, 0, 512);
 
   if (mood === 'sun') {
-    grad.addColorStop(0.0, '#1e64d6');
-    grad.addColorStop(0.32, '#4a94f3');
-    grad.addColorStop(0.62, '#99c9fb');
-    grad.addColorStop(0.84, '#d9ecff');
-    grad.addColorStop(1.0, '#eef5ff');
+    grad.addColorStop(0.0, '#1456cc');
+    grad.addColorStop(0.28, '#2d82ef');
+    grad.addColorStop(0.56, '#76befc');
+    grad.addColorStop(0.8, '#cde8ff');
+    grad.addColorStop(1.0, '#eef7ff');
   } else if (mood === 'golden') {
-    grad.addColorStop(0.0, '#2b5899');
-    grad.addColorStop(0.35, '#7a9ec4');
-    grad.addColorStop(0.62, '#f2be7e');
-    grad.addColorStop(0.85, '#ffe0a8');
-    grad.addColorStop(1.0, '#fff0c9');
+    grad.addColorStop(0.0, '#275599');
+    grad.addColorStop(0.32, '#7aa0cb');
+    grad.addColorStop(0.58, '#f5bf7e');
+    grad.addColorStop(0.84, '#ffe1ab');
+    grad.addColorStop(1.0, '#fff4d6');
   } else if (mood === 'sunset') {
-    grad.addColorStop(0.0, '#1f234f');
-    grad.addColorStop(0.28, '#5f376e');
-    grad.addColorStop(0.56, '#c75965');
-    grad.addColorStop(0.8, '#f59b5c');
-    grad.addColorStop(1.0, '#ffd499');
+    grad.addColorStop(0.0, '#1b1d4a');
+    grad.addColorStop(0.26, '#5c3170');
+    grad.addColorStop(0.54, '#cc526d');
+    grad.addColorStop(0.78, '#f79557');
+    grad.addColorStop(1.0, '#ffdaa1');
   } else {
-    grad.addColorStop(0.0, '#050814');
-    grad.addColorStop(0.4, '#0c1530');
-    grad.addColorStop(0.76, '#1a284f');
-    grad.addColorStop(1.0, '#24355e');
+    grad.addColorStop(0.0, '#040818');
+    grad.addColorStop(0.36, '#0b1636');
+    grad.addColorStop(0.72, '#1b2b59');
+    grad.addColorStop(1.0, '#2a3d6e');
   }
 
   ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 512, 512);
+  ctx.fillRect(0, 0, 1024, 512);
 
-  // Subtle fluffy stylized clouds for daytime moods
-  if (mood === 'sun' || mood === 'golden') {
-    ctx.fillStyle = mood === 'sun' ? 'rgba(255,255,255,0.22)' : 'rgba(255,244,214,0.2)';
-    const clouds = [
-      [110, 145, 78, 22],
-      [350, 118, 95, 26],
-      [230, 210, 68, 18],
-      [440, 225, 62, 16],
-      [75, 240, 56, 15],
+  const drawCloud = (cx: number, cy: number, scale: number, tintTop: string, tintShade: string) => {
+    const puffs = [
+      [0, 0, 64, 24],
+      [-42, 4, 44, 18],
+      [44, 5, 48, 18],
+      [-22, -16, 36, 22],
+      [14, -20, 42, 24],
+      [38, -8, 28, 16],
     ];
-    for (const [cx, cy, rx, ry] of clouds) {
+    ctx.fillStyle = tintShade;
+    for (const [ox, oy, rx, ry] of puffs) {
       ctx.beginPath();
-      ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.beginPath();
-      ctx.ellipse(cx - rx * 0.35, cy - ry * 0.45, rx * 0.45, ry * 0.9, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.beginPath();
-      ctx.ellipse(cx + rx * 0.28, cy - ry * 0.55, rx * 0.4, ry * 0.85, 0, 0, Math.PI * 2);
+      ctx.ellipse(cx + ox * scale, cy + (oy + 5) * scale, rx * scale, ry * scale, 0, 0, Math.PI * 2);
       ctx.fill();
     }
-  } else if (mood === 'night') {
-    // Subtle starfield
-    ctx.fillStyle = 'rgba(255,255,255,0.85)';
-    for (let i = 0; i < 95; i++) {
-      const sx = (i * 197 + 31) % 512;
-      const sy = (i * 83 + 17) % 290;
-      const sr = (i % 3 === 0 ? 1.6 : 0.9);
+    ctx.fillStyle = tintTop;
+    for (const [ox, oy, rx, ry] of puffs) {
+      ctx.beginPath();
+      ctx.ellipse(cx + ox * scale, cy + oy * scale, rx * scale * 0.96, ry * scale * 0.9, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  };
+
+  if (mood === 'sun' || mood === 'golden') {
+    const topCol = mood === 'sun' ? 'rgba(255,255,255,0.82)' : 'rgba(255,244,218,0.78)';
+    const shadeCol = mood === 'sun' ? 'rgba(186,220,255,0.45)' : 'rgba(244,185,130,0.38)';
+    drawCloud(130, 130, 1.1, topCol, shadeCol);
+    drawCloud(410, 96, 1.25, topCol, shadeCol);
+    drawCloud(720, 128, 1.0, topCol, shadeCol);
+    drawCloud(920, 155, 0.9, topCol, shadeCol);
+    drawCloud(260, 195, 0.78, topCol, shadeCol);
+    drawCloud(585, 188, 0.85, topCol, shadeCol);
+    drawCloud(830, 212, 0.72, topCol, shadeCol);
+    drawCloud(60, 215, 0.7, topCol, shadeCol);
+  } else if (mood === 'sunset') {
+    drawCloud(190, 145, 1.15, 'rgba(255,200,165,0.55)', 'rgba(130,55,95,0.4)');
+    drawCloud(540, 125, 1.25, 'rgba(255,210,168,0.52)', 'rgba(120,52,98,0.38)');
+    drawCloud(860, 160, 1.0, 'rgba(255,190,150,0.48)', 'rgba(115,48,92,0.35)');
+  } else {
+    // Rich starfield
+    for (let i = 0; i < 160; i++) {
+      const sx = (i * 257 + 41) % 1024;
+      const sy = (i * 97 + 19) % 290;
+      const sr = i % 5 === 0 ? 2.1 : i % 3 === 0 ? 1.4 : 0.85;
+      ctx.fillStyle = i % 7 === 0 ? 'rgba(254,240,138,0.9)' : 'rgba(255,255,255,0.85)';
       ctx.beginPath();
       ctx.arc(sx, sy, sr, 0, Math.PI * 2);
       ctx.fill();
     }
+    // Soft distant festive fireworks / bokeh glows for night scenes
+    const bursts = [
+      { x: 220, y: 120, color: '#fbbf24' },
+      { x: 640, y: 105, color: '#38bdf8' },
+      { x: 840, y: 140, color: '#f472b6' },
+    ];
+    for (const b of bursts) {
+      for (let ring = 0; ring < 2; ring++) {
+        const count = ring === 0 ? 10 : 14;
+        const rad = ring === 0 ? 22 : 42;
+        for (let k = 0; k < count; k++) {
+          const ang = (k / count) * Math.PI * 2 + ring * 0.25;
+          const bx = b.x + Math.cos(ang) * rad;
+          const by = b.y + Math.sin(ang) * rad * 0.85;
+          ctx.fillStyle = b.color;
+          ctx.globalAlpha = ring === 0 ? 0.42 : 0.22;
+          ctx.beginPath();
+          ctx.arc(bx, by, ring === 0 ? 4.2 : 3.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+    ctx.globalAlpha = 1;
   }
 
   const tex = new THREE.CanvasTexture(canvas);
@@ -804,21 +844,25 @@ export function createFaceTexture(
   skinColor: string,
   expression: ExpressionType,
   blinking: boolean,
-  maxAnisotropy: number
+  maxAnisotropy: number,
+  transparentBg = false
 ): THREE.CanvasTexture {
   const [canvas, ctx] = makeCanvas(256, 256);
 
-  // Warm skin background
-  ctx.fillStyle = skinColor;
-  ctx.fillRect(0, 0, 256, 256);
+  if (transparentBg) {
+    ctx.clearRect(0, 0, 256, 256);
+  } else {
+    ctx.fillStyle = skinColor;
+    ctx.fillRect(0, 0, 256, 256);
+  }
 
-  // Soft cheek blush
-  ctx.fillStyle = 'rgba(225, 110, 95, 0.22)';
+  // Warm rosy cheek blush (iconic Roblox/TikTok expression)
+  ctx.fillStyle = 'rgba(244, 114, 130, 0.34)';
   ctx.beginPath();
-  ctx.ellipse(58, 162, 22, 12, 0, 0, Math.PI * 2);
+  ctx.ellipse(54, 160, 25, 13, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.beginPath();
-  ctx.ellipse(198, 162, 22, 12, 0, 0, Math.PI * 2);
+  ctx.ellipse(202, 160, 25, 13, 0, 0, Math.PI * 2);
   ctx.fill();
 
   const drawHeart = (cx: number, cy: number, size: number, fill: string) => {
@@ -923,36 +967,39 @@ export function createFaceTexture(
       return;
     }
 
-    // Classic expressive oval white eyes with crisp dark outline
+    // Classic expressive Roblox-style oval white eyes with crisp dark outline
     const wide = expression === 'shocked' || expression === 'scared' || expression === 'excited';
-    const rx = wide ? 20 : 17;
-    const ry = wide ? 26 : 22;
+    const rx = wide ? 22 : 19;
+    const ry = wide ? 29 : 25;
     ctx.fillStyle = '#ffffff';
-    ctx.strokeStyle = '#1a1410';
-    ctx.lineWidth = 5;
+    ctx.strokeStyle = '#18110c';
+    ctx.lineWidth = 6;
     ctx.beginPath();
     ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
     if (expression === 'excited') {
-      drawStar(cx, cy, 12, '#f59e0b');
+      drawStar(cx, cy, 13, '#f59e0b');
       return;
     }
 
     // Pupil
-    ctx.fillStyle = '#18120e';
+    ctx.fillStyle = '#140e0a';
     const px = expression === 'thinking' ? cx + 6 : cx;
     const py = expression === 'thinking' ? cy - 5 : wide ? cy : cy + 1;
-    const pr = expression === 'scared' ? 4.5 : expression === 'shocked' ? 6.5 : 8.5;
+    const pr = expression === 'scared' ? 5 : expression === 'shocked' ? 7 : 10;
     ctx.beginPath();
     ctx.arc(px, py, pr, 0, Math.PI * 2);
     ctx.fill();
 
-    // Specular glint
+    // Double glossy specular glints (bright viral cartoon look)
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
-    ctx.arc(px - 3, py - 4.5, 3.0, 0, Math.PI * 2);
+    ctx.arc(px - 3.5, py - 4.8, 3.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(px + 3.2, py + 3.8, 1.8, 0, Math.PI * 2);
     ctx.fill();
 
     if (expression === 'sad' && !isLeft) {

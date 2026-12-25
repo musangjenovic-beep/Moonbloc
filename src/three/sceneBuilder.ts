@@ -325,20 +325,22 @@ export function createSpecialEnvironment(
       if (withStudent) {
         const sg = new THREE.Group();
         sg.position.set(0, 0.88, 0.82);
-        const sSkin = track(new THREE.MeshStandardMaterial({ color: studentSkins[idx % studentSkins.length], roughness: 0.65 }));
-        const sShirt = track(new THREE.MeshStandardMaterial({ color: studentShirts[idx % studentShirts.length], roughness: 0.8 }));
-        const sHair = track(new THREE.MeshStandardMaterial({ color: studentHairs[idx % studentHairs.length], roughness: 0.85 }));
+        const sSkin = track(
+          new THREE.MeshPhysicalMaterial({ color: studentSkins[idx % studentSkins.length], roughness: 0.44, clearcoat: 0.2 })
+        );
+        const sShirt = track(new THREE.MeshStandardMaterial({ color: studentShirts[idx % studentShirts.length], roughness: 0.78 }));
+        const sHair = track(new THREE.MeshStandardMaterial({ color: studentHairs[idx % studentHairs.length], roughness: 0.58 }));
 
-        const torso = new THREE.Mesh(track(new RoundedBoxGeometry(0.68, 0.78, 0.42, 1, 0.05)), sShirt);
+        const torso = new THREE.Mesh(track(new RoundedBoxGeometry(0.68, 0.78, 0.42, 2, 0.05)), sShirt);
         torso.position.set(0, 0.42, 0);
         torso.castShadow = true;
         sg.add(torso);
-        const head = new THREE.Mesh(track(new RoundedBoxGeometry(0.52, 0.52, 0.52, 1, 0.05)), sSkin);
+        const head = new THREE.Mesh(track(new THREE.CylinderGeometry(0.27, 0.26, 0.52, 16)), sSkin);
         head.position.set(0, 1.08, 0);
         head.castShadow = true;
         sg.add(head);
-        const hair = new THREE.Mesh(track(new RoundedBoxGeometry(0.56, 0.24, 0.56, 1, 0.05)), sHair);
-        hair.position.set(0, 1.28, 0.02);
+        const hair = new THREE.Mesh(track(new THREE.SphereGeometry(0.295, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.58)), sHair);
+        hair.position.set(0, 1.19, -0.02);
         sg.add(hair);
         dg.add(sg);
       }
@@ -604,77 +606,352 @@ export function createSpecialEnvironment(
 /** Construit un groupe 3D à partir d'une liste de pièces personnalisées (Création Studio) */
 export function buildCustomPartsGroup(
   parts: CustomAssetPart[],
-  disposables: (THREE.Material | THREE.BufferGeometry)[]
-): { group: THREE.Group; radius: number; height: number } {
+  disposables: (THREE.Material | THREE.BufferGeometry)[],
+  options?: { includeHidden?: boolean }
+): { group: THREE.Group; radius: number; height: number; partNodes: Map<string, THREE.Group> } {
   const group = new THREE.Group();
+  const partNodes = new Map<string, THREE.Group>();
   const track = <T extends THREE.Material | THREE.BufferGeometry>(item: T): T => {
     disposables.push(item);
     return item;
   };
 
-  for (const part of parts) {
-    const w = Math.max(0.05, part.w);
-    const h = Math.max(0.05, part.h);
-    const d = Math.max(0.05, part.d);
-
-    let mat: THREE.MeshStandardMaterial;
+  const makeMaterial = (part: CustomAssetPart): THREE.Material => {
     switch (part.material) {
-      case 'wood':
-        mat = track(new THREE.MeshStandardMaterial({ color: part.color, roughness: 0.85, metalness: 0.04 }));
-        break;
-      case 'metal':
-        mat = track(new THREE.MeshStandardMaterial({ color: part.color, roughness: 0.28, metalness: 0.72 }));
-        break;
-      case 'glass':
-        mat = track(
+      case 'rubber':
+        return track(
           new THREE.MeshStandardMaterial({
             color: part.color,
-            roughness: 0.12,
-            metalness: 0.35,
-            transparent: true,
-            opacity: 0.72,
+            roughness: 0.94,
+            metalness: 0.03,
           })
         );
-        break;
+      case 'chrome':
+        return track(
+          new THREE.MeshPhysicalMaterial({
+            color: part.color,
+            roughness: 0.14,
+            metalness: 0.92,
+            clearcoat: 0.6,
+            clearcoatRoughness: 0.12,
+          })
+        );
+      case 'plastic':
+        return track(
+          new THREE.MeshPhysicalMaterial({
+            color: part.color,
+            roughness: 0.34,
+            metalness: 0.05,
+            clearcoat: 0.72,
+            clearcoatRoughness: 0.18,
+          })
+        );
+      case 'tinted_glass':
+        return track(
+          new THREE.MeshPhysicalMaterial({
+            color: part.color,
+            roughness: 0.08,
+            metalness: 0.2,
+            transparent: true,
+            opacity: 0.76,
+            clearcoat: 1.0,
+            clearcoatRoughness: 0.06,
+          })
+        );
+      case 'wood':
+        return track(
+          new THREE.MeshStandardMaterial({ color: part.color, roughness: 0.85, metalness: 0.04 })
+        );
+      case 'metal':
+        return track(
+          new THREE.MeshStandardMaterial({ color: part.color, roughness: 0.28, metalness: 0.76 })
+        );
+      case 'glass':
+        return track(
+          new THREE.MeshPhysicalMaterial({
+            color: part.color,
+            roughness: 0.1,
+            metalness: 0.25,
+            transparent: true,
+            opacity: 0.62,
+            clearcoat: 0.9,
+            clearcoatRoughness: 0.08,
+          })
+        );
       case 'stone':
-        mat = track(new THREE.MeshStandardMaterial({ color: part.color, roughness: 0.92, metalness: 0.02 }));
-        break;
+        return track(
+          new THREE.MeshStandardMaterial({ color: part.color, roughness: 0.92, metalness: 0.02 })
+        );
       case 'emissive':
-        mat = track(
+        return track(
           new THREE.MeshStandardMaterial({
             color: part.color,
             emissive: part.color,
-            emissiveIntensity: 1.15,
-            roughness: 0.35,
+            emissiveIntensity: 1.25,
+            roughness: 0.3,
           })
         );
-        break;
       case 'matte':
       default:
-        mat = track(new THREE.MeshStandardMaterial({ color: part.color, roughness: 0.56, metalness: 0.08 }));
-        break;
+        return track(
+          new THREE.MeshStandardMaterial({ color: part.color, roughness: 0.56, metalness: 0.08 })
+        );
     }
+  };
 
-    let mesh: THREE.Mesh;
+  for (const part of parts) {
+    if (part.visible === false && !options?.includeHidden) continue;
+
+    const w = Math.max(0.05, part.w);
+    const h = Math.max(0.05, part.h);
+    const d = Math.max(0.05, part.d);
+    const mat = makeMaterial(part);
+    const isGlassLike = part.material === 'glass' || part.material === 'tinted_glass';
+
+    const node = new THREE.Group();
+    node.name = part.label;
+    node.userData.partId = part.id;
+    node.userData.locked = Boolean(part.locked);
+    node.visible = part.visible !== false;
+
+    const addChildMesh = (geo: THREE.BufferGeometry, meshMat: THREE.Material = mat) => {
+      const m = new THREE.Mesh(geo, meshMat);
+      m.castShadow = !isGlassLike;
+      m.receiveShadow = true;
+      m.userData.partId = part.id;
+      node.add(m);
+      return m;
+    };
+
     switch (part.shape) {
+      case 'tire': {
+        // Sculpted radial tire oriented along local Y axis (so rotZ = PI/2 sits upright on X axle)
+        const outerR = Math.max(w, d) / 2;
+        const innerR = outerR * 0.56;
+        const halfW = h / 2;
+        const profile: THREE.Vector2[] = [
+          new THREE.Vector2(innerR, -halfW * 0.78),
+          new THREE.Vector2(outerR * 0.78, -halfW * 0.98),
+          new THREE.Vector2(outerR * 0.94, -halfW * 0.92),
+          new THREE.Vector2(outerR * 0.98, -halfW * 0.55),
+          new THREE.Vector2(outerR * 0.98, halfW * 0.55),
+          new THREE.Vector2(outerR * 0.94, halfW * 0.92),
+          new THREE.Vector2(outerR * 0.78, halfW * 0.98),
+          new THREE.Vector2(innerR, halfW * 0.78),
+          new THREE.Vector2(innerR, -halfW * 0.78),
+        ];
+        const tireGeo = track(new THREE.LatheGeometry(profile, 28));
+        addChildMesh(tireGeo);
+
+        // Tread lugs around the tire circumference
+        const lugCount = Math.max(6, Math.min(28, Math.round(part.detail ?? 14)));
+        const lugW = Math.max(0.04, (2 * Math.PI * outerR) / lugCount * 0.44);
+        const lugH = Math.max(0.025, outerR * 0.07);
+        const lugD = Math.max(0.06, h * 0.44);
+        const lugGeo = track(new THREE.BoxGeometry(lugW, lugH, lugD));
+        const treadMat = track(
+          new THREE.MeshStandardMaterial({
+            color: new THREE.Color(part.color).multiplyScalar(0.84),
+            roughness: 0.98,
+            metalness: 0.02,
+          })
+        );
+        for (let i = 0; i < lugCount; i++) {
+          const a = (i / lugCount) * Math.PI * 2;
+          for (const side of [-1, 1]) {
+            const lug = addChildMesh(lugGeo, treadMat);
+            const stagger = side > 0 ? Math.PI / lugCount : 0;
+            const ang = a + stagger;
+            lug.position.set(
+              Math.cos(ang) * (outerR * 0.985),
+              side * halfW * 0.24,
+              Math.sin(ang) * (outerR * 0.985)
+            );
+            lug.rotation.order = 'YXZ';
+            lug.rotation.y = -ang + Math.PI / 2;
+            lug.rotation.x = Math.PI / 2;
+            lug.rotation.z = side * 0.16;
+          }
+        }
+        break;
+      }
+      case 'rim': {
+        // Chrome wheel rim with barrel ring, center hub disk, and radial spokes
+        const rimR = Math.max(w, d) / 2;
+        const barrelTube = Math.max(0.03, rimR * 0.11);
+        const barrelGeo = track(new THREE.TorusGeometry(rimR - barrelTube * 0.5, barrelTube, 10, 28));
+        const barrelTop = addChildMesh(barrelGeo);
+        barrelTop.rotation.x = Math.PI / 2;
+        barrelTop.position.y = h * 0.34;
+        const barrelBot = addChildMesh(barrelGeo);
+        barrelBot.rotation.x = Math.PI / 2;
+        barrelBot.position.y = -h * 0.34;
+
+        const innerCylGeo = track(
+          new THREE.CylinderGeometry(rimR * 0.88, rimR * 0.88, h * 0.72, 24, 1, true)
+        );
+        const innerMat = track(
+          new THREE.MeshStandardMaterial({
+            color: new THREE.Color(part.color).multiplyScalar(0.55),
+            roughness: 0.4,
+            metalness: 0.8,
+            side: THREE.DoubleSide,
+          })
+        );
+        addChildMesh(innerCylGeo, innerMat);
+
+        // Brake backing disc inside
+        const discGeo = track(new THREE.CylinderGeometry(rimR * 0.72, rimR * 0.72, h * 0.14, 20));
+        const discMat = track(
+          new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.55, metalness: 0.7 })
+        );
+        addChildMesh(discGeo, discMat);
+
+        const spokes = Math.max(3, Math.min(14, Math.round(part.detail ?? 5)));
+        const spokeGeo = track(
+          new RoundedBoxGeometry(rimR * 1.72, Math.max(0.035, h * 0.2), Math.max(0.05, rimR * 0.18), 1, 0.015)
+        );
+        for (let i = 0; i < spokes; i++) {
+          const spoke = addChildMesh(spokeGeo);
+          const ang = (i / spokes) * Math.PI * 2;
+          spoke.position.y = h * 0.26;
+          spoke.rotation.y = ang;
+          spoke.scale.x = 0.5;
+          spoke.position.x = Math.cos(-ang) * (rimR * 0.44);
+          spoke.position.z = Math.sin(-ang) * (rimR * 0.44);
+        }
+        // Center cap ring
+        const capGeo = track(new THREE.CylinderGeometry(rimR * 0.26, rimR * 0.28, h * 0.44, 14));
+        const cap = addChildMesh(capGeo);
+        cap.position.y = h * 0.2;
+        break;
+      }
+      case 'axle': {
+        const radius = Math.max(0.03, Math.min(w, d) / 2);
+        const shaftGeo = track(new THREE.CylinderGeometry(radius, radius, h, 14));
+        addChildMesh(shaftGeo);
+        const collarGeo = track(new THREE.CylinderGeometry(radius * 1.55, radius * 1.55, Math.min(0.08, h * 0.08), 14));
+        const c1 = addChildMesh(collarGeo);
+        c1.position.y = h * 0.44;
+        const c2 = addChildMesh(collarGeo);
+        c2.position.y = -h * 0.44;
+        break;
+      }
+      case 'fender': {
+        const outerR = w / 2;
+        const innerR = outerR * 0.72;
+        const shape = new THREE.Shape();
+        shape.absarc(0, 0, outerR, 0, Math.PI, false);
+        shape.absarc(0, 0, innerR, Math.PI, 0, true);
+        shape.closePath();
+        const geo = track(
+          new THREE.ExtrudeGeometry(shape, {
+            depth: d,
+            bevelEnabled: true,
+            bevelSegments: 2,
+            bevelSize: Math.min(0.03, d * 0.08),
+            bevelThickness: Math.min(0.03, d * 0.08),
+          })
+        );
+        geo.translate(0, 0, -d / 2);
+        const m = addChildMesh(geo);
+        m.scale.set(1, Math.max(0.35, h / Math.max(0.2, outerR)), 1);
+        break;
+      }
+      case 'wedge': {
+        const shape = new THREE.Shape();
+        shape.moveTo(-d / 2, -h / 2);
+        shape.lineTo(d / 2, -h / 2);
+        shape.lineTo(-d / 2, h / 2);
+        shape.closePath();
+        const geo = track(
+          new THREE.ExtrudeGeometry(shape, {
+            depth: w,
+            bevelEnabled: true,
+            bevelSegments: 1,
+            bevelSize: Math.min(0.025, Math.min(w, h, d) * 0.08),
+            bevelThickness: Math.min(0.025, Math.min(w, h, d) * 0.08),
+          })
+        );
+        geo.translate(0, 0, -w / 2);
+        geo.rotateY(-Math.PI / 2);
+        addChildMesh(geo);
+        break;
+      }
+      case 'dome': {
+        const r = Math.max(w, d) / 2;
+        const domeGeo = track(new THREE.SphereGeometry(r, 22, 14, 0, Math.PI * 2, 0, Math.PI / 2));
+        const domeMesh = addChildMesh(domeGeo);
+        domeMesh.scale.set(w / (r * 2), h / r, d / (r * 2));
+        domeMesh.position.y = -h * 0.5;
+        break;
+      }
+      case 'window_panel': {
+        const frameThick = Math.max(0.04, Math.min(w, h) * 0.08);
+        const frameMat = track(
+          new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.45, metalness: 0.1 })
+        );
+        const top = addChildMesh(track(new THREE.BoxGeometry(w, frameThick, d)), frameMat);
+        top.position.y = h / 2 - frameThick / 2;
+        const bot = addChildMesh(track(new THREE.BoxGeometry(w, frameThick, d * 1.15)), frameMat);
+        bot.position.y = -h / 2 + frameThick / 2;
+        const left = addChildMesh(track(new THREE.BoxGeometry(frameThick, h, d)), frameMat);
+        left.position.x = -w / 2 + frameThick / 2;
+        const right = addChildMesh(track(new THREE.BoxGeometry(frameThick, h, d)), frameMat);
+        right.position.x = w / 2 - frameThick / 2;
+        const mullionV = addChildMesh(track(new THREE.BoxGeometry(frameThick * 0.6, h, d * 0.7)), frameMat);
+        mullionV.castShadow = false;
+        const mullionH = addChildMesh(track(new THREE.BoxGeometry(w, frameThick * 0.6, d * 0.7)), frameMat);
+        mullionH.castShadow = false;
+        const pane = addChildMesh(
+          track(new THREE.BoxGeometry(Math.max(0.05, w - frameThick * 1.4), Math.max(0.05, h - frameThick * 1.4), Math.max(0.02, d * 0.35)))
+        );
+        pane.castShadow = false;
+        break;
+      }
+      case 'door_panel': {
+        const frameMat = track(
+          new THREE.MeshStandardMaterial({
+            color: new THREE.Color(part.color).multiplyScalar(0.75),
+            roughness: 0.7,
+            metalness: 0.08,
+          })
+        );
+        const leaf = addChildMesh(track(new RoundedBoxGeometry(w, h, d, 1, 0.02)));
+        leaf.castShadow = true;
+        const trimT = Math.max(0.04, w * 0.08);
+        const top = addChildMesh(track(new THREE.BoxGeometry(w + trimT, trimT, d * 1.25)), frameMat);
+        top.position.y = h / 2;
+        const left = addChildMesh(track(new THREE.BoxGeometry(trimT, h, d * 1.2)), frameMat);
+        left.position.x = -w / 2;
+        const right = addChildMesh(track(new THREE.BoxGeometry(trimT, h, d * 1.2)), frameMat);
+        right.position.x = w / 2;
+        const handleMat = track(
+          new THREE.MeshPhysicalMaterial({ color: '#fbbf24', roughness: 0.2, metalness: 0.9 })
+        );
+        const handle = addChildMesh(track(new THREE.SphereGeometry(Math.max(0.045, w * 0.065), 10, 8)), handleMat);
+        handle.position.set(w * 0.32, -h * 0.04, d * 0.62);
+        break;
+      }
       case 'cylinder': {
-        const isWheelLike = /roue/i.test(part.label);
-        const geo = track(new THREE.CylinderGeometry(w / 2, w / 2, h, 18));
-        mesh = new THREE.Mesh(geo, mat);
-        if (isWheelLike) {
-          mesh.rotation.z = Math.PI / 2;
+        const isLegacyWheel =
+          part.rotX === undefined && part.rotZ === undefined && /roue/i.test(part.label);
+        const geo = track(new THREE.CylinderGeometry(w / 2, w / 2, h, 20));
+        const m = addChildMesh(geo);
+        if (isLegacyWheel) {
+          m.rotation.z = Math.PI / 2;
         }
         break;
       }
       case 'cone': {
-        const geo = track(new THREE.ConeGeometry(Math.max(w, d) / 2, h, 16));
-        mesh = new THREE.Mesh(geo, mat);
+        const geo = track(new THREE.ConeGeometry(Math.max(w, d) / 2, h, 18));
+        addChildMesh(geo);
         break;
       }
       case 'sphere': {
-        const geo = track(new THREE.SphereGeometry(w / 2, 18, 14));
-        mesh = new THREE.Mesh(geo, mat);
-        mesh.scale.set(1, h / w, d / w);
+        const geo = track(new THREE.SphereGeometry(w / 2, 20, 14));
+        const m = addChildMesh(geo);
+        m.scale.set(1, h / w, d / w);
         break;
       }
       case 'roof_gable': {
@@ -683,35 +960,35 @@ export function buildCustomPartsGroup(
         shape.lineTo(w / 2, 0);
         shape.lineTo(0, h);
         shape.closePath();
-        const geo = track(
-          new THREE.ExtrudeGeometry(shape, { depth: d, bevelEnabled: false })
-        );
+        const geo = track(new THREE.ExtrudeGeometry(shape, { depth: d, bevelEnabled: false }));
         geo.translate(0, 0, -d / 2);
-        mesh = new THREE.Mesh(geo, mat);
+        addChildMesh(geo);
         break;
       }
       case 'arch': {
         const radius = w / 2;
         const tube = Math.min(d, h) * 0.28;
-        const geo = track(new THREE.TorusGeometry(Math.max(0.2, radius - tube), Math.max(0.08, tube), 12, 24, Math.PI));
-        mesh = new THREE.Mesh(geo, mat);
-        mesh.scale.set(1, Math.max(0.35, h / Math.max(0.2, radius)), 1);
+        const geo = track(
+          new THREE.TorusGeometry(Math.max(0.2, radius - tube), Math.max(0.08, tube), 12, 24, Math.PI)
+        );
+        const m = addChildMesh(geo);
+        m.scale.set(1, Math.max(0.35, h / Math.max(0.2, radius)), 1);
         break;
       }
       case 'box':
       default: {
         const bevel = Math.min(0.06, Math.min(w, h, d) * 0.14);
         const geo = track(new RoundedBoxGeometry(w, h, d, 1, bevel));
-        mesh = new THREE.Mesh(geo, mat);
+        addChildMesh(geo);
         break;
       }
     }
 
-    mesh.position.set(part.x, part.y, part.z);
-    mesh.rotation.y = part.rotY;
-    mesh.castShadow = part.material !== 'glass';
-    mesh.receiveShadow = true;
-    group.add(mesh);
+    node.position.set(part.x, part.y, part.z);
+    node.rotation.order = 'YXZ';
+    node.rotation.set(part.rotX ?? 0, part.rotY ?? 0, part.rotZ ?? 0);
+    group.add(node);
+    partNodes.set(part.id, node);
   }
 
   const box = new THREE.Box3().setFromObject(group);
@@ -723,7 +1000,7 @@ export function buildCustomPartsGroup(
   }
   const radius = Math.max(0.8, Math.hypot(size.x, size.z) * 0.55);
   const height = Math.max(1.0, size.y);
-  return { group, radius, height };
+  return { group, radius, height, partNodes };
 }
 
 /** Crée un modèle 3D plaçable et déplaçable par l'utilisateur (Modélisation de scène) */

@@ -358,10 +358,16 @@ export class StudioEngine {
 
   private buildBackgroundCrowd() {
     const specs: Partial<CharacterConfig>[] = [
-      { name: 'Passant 1', x: -8.6, z: -2.0, rotationY: 0.16, shirtColor: '#22c55e', pantsColor: '#1e293b', hairStyle: 'afro', skinColor: '#9c633e', animation: 'idle', expression: 'happy' },
-      { name: 'Passant 2', x: 8.7, z: -4.2, rotationY: -0.35, shirtColor: '#f43f5e', pantsColor: '#334155', hairStyle: 'braids', skinColor: '#7a492c', animation: 'talk', expression: 'curious' },
-      { name: 'Passant 3', x: -8.9, z: -18.5, rotationY: 1.4, shirtColor: '#38bdf8', pantsColor: '#1e3a8a', hairStyle: 'flattop', skinColor: '#b5784d', animation: 'walk', expression: 'curious' },
-      { name: 'Passant 4', x: 8.8, z: -21.0, rotationY: -1.3, shirtColor: '#fb923c', pantsColor: '#18181b', hairStyle: 'dreads', skinColor: '#6f4226', animation: 'dance', expression: 'happy' },
+      { name: 'Passant 1', x: -8.6, z: -2.0, rotationY: 0.16, shirtColor: '#22c55e', pantsColor: '#1e293b', hairStyle: 'afro', skinColor: '#9c633e', animation: 'idle', expression: 'happy', hat: 'none', scale: 0.96 },
+      { name: 'Passant 2', x: 8.7, z: -4.2, rotationY: -0.35, shirtColor: '#f43f5e', pantsColor: '#334155', hairStyle: 'braids', skinColor: '#7a492c', animation: 'talk', expression: 'curious', hat: 'none', scale: 0.92 },
+      { name: 'Passant 3', x: -8.9, z: -18.5, rotationY: 1.4, shirtColor: '#38bdf8', pantsColor: '#1e3a8a', hairStyle: 'flattop', skinColor: '#b5784d', animation: 'walk', expression: 'curious', hat: 'cap', scale: 0.95 },
+      { name: 'Passant 4', x: 8.8, z: -21.0, rotationY: -1.3, shirtColor: '#fb923c', pantsColor: '#18181b', hairStyle: 'dreads', skinColor: '#6f4226', animation: 'dance', expression: 'happy', hat: 'bucket', scale: 0.97 },
+      { name: 'Passant 5', x: -10.8, z: -7.5, rotationY: 0.45, shirtColor: '#a855f7', pantsColor: '#f8fafc', hairStyle: 'twists', skinColor: '#c68642', animation: 'wave', expression: 'happy', hat: 'none', scale: 0.9 },
+      { name: 'Passant 6', x: 10.6, z: -9.8, rotationY: -0.5, shirtColor: '#eab308', pantsColor: '#1e293b', hairStyle: 'fade_top', skinColor: '#f1c27d', animation: 'talk', expression: 'happy', hat: 'beret', scale: 0.94 },
+      { name: 'Passant 7', x: -10.4, z: -28.0, rotationY: 0.25, shirtColor: '#ec4899', pantsColor: '#312e81', hairStyle: 'braids', skinColor: '#8d5524', animation: 'idle', expression: 'excited', hat: 'headband', scale: 0.91 },
+      { name: 'Passant 8', x: 10.2, z: -31.5, rotationY: -0.18, shirtColor: '#14b8a6', pantsColor: '#0f172a', hairStyle: 'afro', skinColor: '#a86e44', animation: 'walk', expression: 'happy', hat: 'none', scale: 0.98 },
+      { name: 'Passant 9', x: -7.4, z: -34.0, rotationY: 0.1, shirtColor: '#ef4444', pantsColor: '#1f2937', hairStyle: 'flattop', skinColor: '#e0ac69', animation: 'jump', expression: 'laugh', hat: 'cap', scale: 0.93 },
+      { name: 'Passant 10', x: 7.5, z: -36.0, rotationY: -0.25, shirtColor: '#6366f1', pantsColor: '#f1f5f9', hairStyle: 'dreads', skinColor: '#7a492c', animation: 'dance', expression: 'happy', hat: 'none', scale: 0.95 },
     ];
     specs.forEach((s, idx) => {
       const cfg: CharacterConfig = {
@@ -371,18 +377,18 @@ export class StudioEngine {
         z: s.z ?? -10,
         rotationY: s.rotationY ?? 0,
         walkSpeed: 0,
-        scale: 0.94,
+        scale: s.scale ?? 0.94,
         skinColor: s.skinColor ?? '#a86e44',
-        hairColor: '#23160f',
+        hairColor: idx % 3 === 0 ? '#3b2314' : '#1f1610',
         hairStyle: s.hairStyle ?? 'fade_top',
-        hat: 'none',
-        glasses: 'none',
+        hat: s.hat ?? 'none',
+        glasses: idx === 5 ? 'sunglasses' : idx === 9 ? 'round' : 'none',
         prop: 'none',
         shirtColor: s.shirtColor ?? '#38bdf8',
-        shirtAccentColor: '#ffffff',
-        shirtPattern: idx % 2 === 0 ? 'solid' : 'stripes',
+        shirtAccentColor: idx % 2 === 0 ? '#fef08a' : '#ffffff',
+        shirtPattern: idx % 3 === 0 ? 'plaid' : idx % 2 === 0 ? 'solid' : 'stripes',
         pantsColor: s.pantsColor ?? '#334155',
-        shoeColor: '#d4d4d8',
+        shoeColor: idx % 2 === 0 ? '#ef4444' : '#1e293b',
         animation: s.animation ?? 'idle',
         expression: s.expression ?? 'happy',
         actionClips: [],
@@ -526,49 +532,50 @@ export class StudioEngine {
     this.scene.background = this.skyTex;
 
     if (mood === 'sun') {
-      this.scene.fog = new THREE.Fog('#c9e4ff', 38, 128);
-      this.hemiLight.color.set('#b7ddff');
-      this.hemiLight.groundColor.set('#c4a47c');
-      this.hemiLight.intensity = 0.92;
-      this.keyLight.color.set('#fff5dc');
-      this.keyLight.intensity = 2.3;
+      // Bright vibrant Blender/TikTok daylight with atmospheric horizon haze & crisp rim pop
+      this.scene.fog = new THREE.Fog('#cbe6ff', 32, 118);
+      this.hemiLight.color.set('#cde8ff');
+      this.hemiLight.groundColor.set('#d2b48c');
+      this.hemiLight.intensity = 1.15;
+      this.keyLight.color.set('#fff7e6');
+      this.keyLight.intensity = 2.45;
       this.keyLight.position.set(16, 28, 18);
-      this.rimLight.color.set('#a3cfff');
-      this.rimLight.intensity = 0.6;
-      this.renderer.toneMappingExposure = 1.08;
+      this.rimLight.color.set('#93c5fd');
+      this.rimLight.intensity = 0.95;
+      this.renderer.toneMappingExposure = 1.14;
     } else if (mood === 'golden') {
-      this.scene.fog = new THREE.Fog('#f4d2a1', 34, 118);
-      this.hemiLight.color.set('#ffe2b0');
-      this.hemiLight.groundColor.set('#9c6e46');
-      this.hemiLight.intensity = 0.78;
-      this.keyLight.color.set('#ffc373');
-      this.keyLight.intensity = 2.6;
-      this.keyLight.position.set(24, 13, 14);
-      this.rimLight.color.set('#ffdda6');
-      this.rimLight.intensity = 0.75;
-      this.renderer.toneMappingExposure = 1.05;
+      this.scene.fog = new THREE.Fog('#f6d7ab', 30, 112);
+      this.hemiLight.color.set('#ffe7bd');
+      this.hemiLight.groundColor.set('#b07d4f');
+      this.hemiLight.intensity = 0.95;
+      this.keyLight.color.set('#ffc878');
+      this.keyLight.intensity = 2.65;
+      this.keyLight.position.set(24, 14, 14);
+      this.rimLight.color.set('#ffe2b0');
+      this.rimLight.intensity = 0.95;
+      this.renderer.toneMappingExposure = 1.11;
     } else if (mood === 'sunset') {
-      this.scene.fog = new THREE.Fog('#c97a6e', 28, 108);
-      this.hemiLight.color.set('#e29285');
-      this.hemiLight.groundColor.set('#4c3045');
-      this.hemiLight.intensity = 0.72;
-      this.keyLight.color.set('#ff9b66');
-      this.keyLight.intensity = 2.1;
-      this.keyLight.position.set(-22, 9, 12);
-      this.rimLight.color.set('#c084fc');
-      this.rimLight.intensity = 0.85;
-      this.renderer.toneMappingExposure = 1.0;
+      this.scene.fog = new THREE.Fog('#cf7f74', 26, 102);
+      this.hemiLight.color.set('#ec9d8f');
+      this.hemiLight.groundColor.set('#5a374e');
+      this.hemiLight.intensity = 0.85;
+      this.keyLight.color.set('#ffa370');
+      this.keyLight.intensity = 2.25;
+      this.keyLight.position.set(-22, 10, 12);
+      this.rimLight.color.set('#d8b4fe');
+      this.rimLight.intensity = 1.05;
+      this.renderer.toneMappingExposure = 1.06;
     } else {
-      this.scene.fog = new THREE.Fog('#131d3b', 22, 95);
-      this.hemiLight.color.set('#3b518c');
-      this.hemiLight.groundColor.set('#141826');
-      this.hemiLight.intensity = 0.65;
-      this.keyLight.color.set('#93c5fd');
-      this.keyLight.intensity = 1.15;
+      this.scene.fog = new THREE.Fog('#162348', 22, 92);
+      this.hemiLight.color.set('#4c68ad');
+      this.hemiLight.groundColor.set('#1a2033');
+      this.hemiLight.intensity = 0.78;
+      this.keyLight.color.set('#bae6fd');
+      this.keyLight.intensity = 1.3;
       this.keyLight.position.set(12, 22, 16);
-      this.rimLight.color.set('#f59e0b');
-      this.rimLight.intensity = 0.9;
-      this.renderer.toneMappingExposure = 1.15;
+      this.rimLight.color.set('#fbbf24');
+      this.rimLight.intensity = 1.1;
+      this.renderer.toneMappingExposure = 1.18;
     }
 
     if (this.envRig) {

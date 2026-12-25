@@ -416,8 +416,10 @@ export function HomeHub({
                     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
                       {savedAssets.map((rec) => (
                         <div key={rec.id} className="flex flex-col rounded-xl border border-white/15 bg-[#0d1424]/75 backdrop-blur-md p-4 shadow-lg">
-                          <div className="mb-3 flex h-24 items-center justify-center rounded-lg bg-[#090d16]/75">
-                            {rec.category === 'house' ? (
+                          <div className="mb-3 flex h-24 items-center justify-center overflow-hidden rounded-lg bg-[#090d16]/75">
+                            {rec.thumbnailDataUrl ? (
+                              <img src={rec.thumbnailDataUrl} alt={rec.name} className="h-full w-full object-cover" />
+                            ) : rec.category === 'house' ? (
                               <Home className="h-9 w-9" style={{ color: rec.primaryColor }} />
                             ) : (
                               <Box className="h-9 w-9" style={{ color: rec.primaryColor }} />

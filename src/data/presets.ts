@@ -811,29 +811,43 @@ export function createNewCharacter(index: number): CharacterConfig {
   };
 }
 
-export const CUSTOM_PART_SHAPES: { id: CustomAssetPartShape; label: string }[] = [
-  { id: 'box', label: 'Bloc / Mur' },
-  { id: 'roof_gable', label: 'Toit pointu' },
-  { id: 'cylinder', label: 'Cylindre / Pilier' },
-  { id: 'cone', label: 'Cône / Flèche' },
-  { id: 'sphere', label: 'Sphère / Globe' },
-  { id: 'arch', label: 'Arche / Portail' },
+export const CUSTOM_PART_SHAPES: { id: CustomAssetPartShape; label: string; group: 'base' | 'auto' | 'arch' }[] = [
+  { id: 'box', label: 'Bloc / Mur', group: 'base' },
+  { id: 'cylinder', label: 'Cylindre / Pilier', group: 'base' },
+  { id: 'cone', label: 'Cône / Flèche', group: 'base' },
+  { id: 'sphere', label: 'Sphère / Globe', group: 'base' },
+  { id: 'wedge', label: 'Biseau / Rampe', group: 'base' },
+  { id: 'dome', label: 'Dôme / Coupole', group: 'base' },
+  { id: 'tire', label: 'Pneu sculpté', group: 'auto' },
+  { id: 'rim', label: 'Jante à rayons', group: 'auto' },
+  { id: 'axle', label: 'Essieu / Tube', group: 'auto' },
+  { id: 'fender', label: 'Garde-boue / Aile', group: 'auto' },
+  { id: 'roof_gable', label: 'Toit pointu', group: 'arch' },
+  { id: 'arch', label: 'Arche / Portail', group: 'arch' },
+  { id: 'window_panel', label: 'Panneau fenêtre', group: 'arch' },
+  { id: 'door_panel', label: 'Panneau porte', group: 'arch' },
 ];
 
-export const CUSTOM_PART_MATERIALS: { id: CustomAssetMaterial; label: string }[] = [
-  { id: 'matte', label: 'Peinture' },
-  { id: 'wood', label: 'Bois' },
-  { id: 'stone', label: 'Pierre' },
-  { id: 'metal', label: 'Métal' },
-  { id: 'glass', label: 'Verre' },
-  { id: 'emissive', label: 'Lumineux' },
+export const CUSTOM_PART_MATERIALS: { id: CustomAssetMaterial; label: string; swatch: string }[] = [
+  { id: 'matte', label: 'Peinture', swatch: '#64748b' },
+  { id: 'plastic', label: 'Plastique', swatch: '#ef4444' },
+  { id: 'rubber', label: 'Caoutchouc', swatch: '#171a20' },
+  { id: 'chrome', label: 'Chrome', swatch: '#e2e8f0' },
+  { id: 'metal', label: 'Métal', swatch: '#94a3b8' },
+  { id: 'wood', label: 'Bois', swatch: '#92400e' },
+  { id: 'stone', label: 'Pierre', swatch: '#cbd5e1' },
+  { id: 'glass', label: 'Verre', swatch: '#38bdf8' },
+  { id: 'tinted_glass', label: 'Vitre teintée', swatch: '#1e293b' },
+  { id: 'emissive', label: 'Lumineux', swatch: '#fde047' },
 ];
 
 export const CUSTOM_ASSET_COLORS = [
   '#f8fafc',
   '#e2d9c5',
   '#cbd5e1',
+  '#64748b',
   '#1e293b',
+  '#14161a',
   '#ef4444',
   '#b45309',
   '#f59e0b',
@@ -848,10 +862,137 @@ export const CUSTOM_ASSET_COLORS = [
   '#78350f',
 ];
 
+export interface WheelPresetConfig {
+  id: 'city' | 'sport' | 'suv' | 'moto';
+  label: string;
+  desc: string;
+  outerDiameter: number;
+  width: number;
+  rimRatio: number;
+  spokes: number;
+  tireColor: string;
+  rimColor: string;
+}
+
+export const WHEEL_PRESETS: WheelPresetConfig[] = [
+  {
+    id: 'city',
+    label: 'Citadine',
+    desc: 'Pneu équilibré + jante 5 bâtons',
+    outerDiameter: 0.92,
+    width: 0.34,
+    rimRatio: 0.62,
+    spokes: 5,
+    tireColor: '#181a1f',
+    rimColor: '#cbd5e1',
+  },
+  {
+    id: 'sport',
+    label: 'Sport',
+    desc: 'Flanc fin + jante chrome 8 rayons',
+    outerDiameter: 0.96,
+    width: 0.42,
+    rimRatio: 0.74,
+    spokes: 8,
+    tireColor: '#121417',
+    rimColor: '#f1f5f9',
+  },
+  {
+    id: 'suv',
+    label: 'SUV / 4×4',
+    desc: 'Gros pneu cranté tout-terrain',
+    outerDiameter: 1.24,
+    width: 0.56,
+    rimRatio: 0.52,
+    spokes: 6,
+    tireColor: '#15181c',
+    rimColor: '#94a3b8',
+  },
+  {
+    id: 'moto',
+    label: 'Moto / Vélo',
+    desc: 'Pneu étroit + jante 10 rayons',
+    outerDiameter: 1.05,
+    width: 0.2,
+    rimRatio: 0.72,
+    spokes: 10,
+    tireColor: '#16181d',
+    rimColor: '#f59e0b',
+  },
+];
+
+export function buildWheelAssemblyParts(
+  preset: WheelPresetConfig,
+  offsetX = 0,
+  offsetZ = 0,
+  groupName = 'Roue'
+): CustomAssetPart[] {
+  const uid = `${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+  const r = preset.outerDiameter;
+  const centerY = r / 2;
+  const rimSize = Number((r * preset.rimRatio).toFixed(2));
+  return [
+    {
+      id: `part-tire-${uid}`,
+      label: `Pneu ${preset.label}`,
+      shape: 'tire',
+      x: offsetX,
+      y: centerY,
+      z: offsetZ,
+      w: r,
+      h: preset.width,
+      d: r,
+      rotX: 0,
+      rotY: 0,
+      rotZ: Math.PI / 2,
+      color: preset.tireColor,
+      material: 'rubber',
+      group: groupName,
+      detail: preset.id === 'suv' ? 18 : 12,
+    },
+    {
+      id: `part-rim-${uid}`,
+      label: `Jante ${preset.label}`,
+      shape: 'rim',
+      x: offsetX,
+      y: centerY,
+      z: offsetZ,
+      w: rimSize,
+      h: Number((preset.width * 0.86).toFixed(2)),
+      d: rimSize,
+      rotX: 0,
+      rotY: 0,
+      rotZ: Math.PI / 2,
+      color: preset.rimColor,
+      material: 'chrome',
+      group: groupName,
+      detail: preset.spokes,
+    },
+    {
+      id: `part-hub-${uid}`,
+      label: 'Moyeu',
+      shape: 'cylinder',
+      x: offsetX,
+      y: centerY,
+      z: offsetZ,
+      w: Number((rimSize * 0.34).toFixed(2)),
+      h: Number((preset.width * 0.96).toFixed(2)),
+      d: Number((rimSize * 0.34).toFixed(2)),
+      rotX: 0,
+      rotY: 0,
+      rotZ: Math.PI / 2,
+      color: '#334155',
+      material: 'metal',
+      group: groupName,
+    },
+  ];
+}
+
 export interface AssetBlueprint {
   id: string;
   label: string;
   category: CustomAssetCategory;
+  subCategory: 'building' | 'vehicle' | 'wheel' | 'furniture' | 'prop';
   primaryColor: string;
   desc: string;
   parts: Omit<CustomAssetPart, 'id'>[];
@@ -862,147 +1003,278 @@ export const ASSET_BLUEPRINTS: AssetBlueprint[] = [
     id: 'house_classic',
     label: 'Maison classique',
     category: 'house',
+    subCategory: 'building',
     primaryColor: '#e2d9c5',
     desc: 'Murs crépis, toit en pente, porte bois, fenêtres et cheminée.',
     parts: [
-      { label: 'Murs', shape: 'box', x: 0, y: 1.5, z: 0, w: 4.4, h: 3.0, d: 3.8, rotY: 0, color: '#e2d9c5', material: 'stone' },
-      { label: 'Toit', shape: 'roof_gable', x: 0, y: 3.0, z: 0, w: 4.85, h: 1.5, d: 4.2, rotY: 0, color: '#b45309', material: 'matte' },
-      { label: 'Cheminée', shape: 'box', x: 1.25, y: 3.9, z: -0.7, w: 0.55, h: 1.2, d: 0.55, rotY: 0, color: '#7c2d12', material: 'stone' },
-      { label: 'Porte', shape: 'box', x: 0, y: 0.9, z: 1.92, w: 0.95, h: 1.8, d: 0.14, rotY: 0, color: '#78350f', material: 'wood' },
-      { label: 'Fenêtre G', shape: 'box', x: -1.35, y: 1.7, z: 1.92, w: 0.85, h: 0.85, d: 0.12, rotY: 0, color: '#38bdf8', material: 'glass' },
-      { label: 'Fenêtre D', shape: 'box', x: 1.35, y: 1.7, z: 1.92, w: 0.85, h: 0.85, d: 0.12, rotY: 0, color: '#38bdf8', material: 'glass' },
-      { label: 'Marche', shape: 'box', x: 0, y: 0.1, z: 2.15, w: 1.4, h: 0.2, d: 0.55, rotY: 0, color: '#94a3b8', material: 'stone' },
+      { label: 'Murs', shape: 'box', x: 0, y: 1.5, z: 0, w: 4.4, h: 3.0, d: 3.8, rotY: 0, color: '#e2d9c5', material: 'stone', group: 'Structure' },
+      { label: 'Toit', shape: 'roof_gable', x: 0, y: 3.0, z: 0, w: 4.85, h: 1.5, d: 4.2, rotY: 0, color: '#b45309', material: 'matte', group: 'Toiture' },
+      { label: 'Cheminée', shape: 'box', x: 1.25, y: 3.9, z: -0.7, w: 0.55, h: 1.2, d: 0.55, rotY: 0, color: '#7c2d12', material: 'stone', group: 'Toiture' },
+      { label: 'Porte', shape: 'door_panel', x: 0, y: 0.9, z: 1.92, w: 0.95, h: 1.8, d: 0.16, rotY: 0, color: '#78350f', material: 'wood', group: 'Façade' },
+      { label: 'Fenêtre G', shape: 'window_panel', x: -1.35, y: 1.7, z: 1.92, w: 0.9, h: 0.9, d: 0.14, rotY: 0, color: '#38bdf8', material: 'glass', group: 'Façade' },
+      { label: 'Fenêtre D', shape: 'window_panel', x: 1.35, y: 1.7, z: 1.92, w: 0.9, h: 0.9, d: 0.14, rotY: 0, color: '#38bdf8', material: 'glass', group: 'Façade' },
+      { label: 'Marche', shape: 'box', x: 0, y: 0.1, z: 2.15, w: 1.4, h: 0.2, d: 0.55, rotY: 0, color: '#94a3b8', material: 'stone', group: 'Façade' },
+    ],
+  },
+  {
+    id: 'house_two_story',
+    label: 'Maison à étage',
+    category: 'house',
+    subCategory: 'building',
+    primaryColor: '#f1f5f9',
+    desc: 'Double niveau, balcon, toit en pente et garage.',
+    parts: [
+      { label: 'RDC', shape: 'box', x: 0, y: 1.4, z: 0, w: 5.2, h: 2.8, d: 4.0, rotY: 0, color: '#f1f5f9', material: 'stone', group: 'Structure' },
+      { label: 'Étage', shape: 'box', x: 0, y: 4.0, z: 0, w: 5.0, h: 2.4, d: 3.8, rotY: 0, color: '#e2e8f0', material: 'stone', group: 'Structure' },
+      { label: 'Toit', shape: 'roof_gable', x: 0, y: 5.2, z: 0, w: 5.45, h: 1.6, d: 4.25, rotY: 0, color: '#334155', material: 'matte', group: 'Toiture' },
+      { label: 'Porte garage', shape: 'box', x: -1.35, y: 1.0, z: 2.02, w: 1.9, h: 2.0, d: 0.12, rotY: 0, color: '#94a3b8', material: 'metal', group: 'Façade' },
+      { label: 'Porte entrée', shape: 'door_panel', x: 1.35, y: 0.95, z: 2.02, w: 0.95, h: 1.9, d: 0.16, rotY: 0, color: '#78350f', material: 'wood', group: 'Façade' },
+      { label: 'Balcon', shape: 'box', x: 0, y: 2.88, z: 2.25, w: 3.4, h: 0.16, d: 0.95, rotY: 0, color: '#64748b', material: 'stone', group: 'Balcon' },
+      { label: 'Baie étage', shape: 'window_panel', x: 0, y: 4.05, z: 1.92, w: 2.2, h: 1.15, d: 0.14, rotY: 0, color: '#38bdf8', material: 'glass', group: 'Balcon' },
     ],
   },
   {
     id: 'villa_modern',
     label: 'Villa moderne',
     category: 'house',
+    subCategory: 'building',
     primaryColor: '#f8fafc',
     desc: 'Deux niveaux, toit plat, balcon vitré et terrasse bois.',
     parts: [
-      { label: 'RDC', shape: 'box', x: 0, y: 1.35, z: 0, w: 5.2, h: 2.7, d: 3.8, rotY: 0, color: '#f8fafc', material: 'stone' },
-      { label: 'Étage', shape: 'box', x: -0.6, y: 3.9, z: -0.2, w: 4.0, h: 2.4, d: 3.4, rotY: 0, color: '#e2e8f0', material: 'stone' },
-      { label: 'Dalle toit', shape: 'box', x: -0.6, y: 5.22, z: -0.1, w: 4.5, h: 0.28, d: 3.9, rotY: 0, color: '#1e293b', material: 'metal' },
-      { label: 'Baie vitrée', shape: 'box', x: -0.6, y: 1.3, z: 1.92, w: 2.8, h: 2.0, d: 0.12, rotY: 0, color: '#38bdf8', material: 'glass' },
-      { label: 'Fenêtre étage', shape: 'box', x: -0.6, y: 3.95, z: 1.52, w: 2.6, h: 1.3, d: 0.12, rotY: 0, color: '#38bdf8', material: 'glass' },
-      { label: 'Garde-corps', shape: 'box', x: 1.9, y: 3.1, z: 0.9, w: 1.2, h: 0.75, d: 1.8, rotY: 0, color: '#94a3b8', material: 'glass' },
-      { label: 'Terrasse', shape: 'box', x: 0, y: 0.1, z: 2.5, w: 5.2, h: 0.2, d: 1.4, rotY: 0, color: '#92400e', material: 'wood' },
+      { label: 'RDC', shape: 'box', x: 0, y: 1.35, z: 0, w: 5.2, h: 2.7, d: 3.8, rotY: 0, color: '#f8fafc', material: 'stone', group: 'Structure' },
+      { label: 'Étage', shape: 'box', x: -0.6, y: 3.9, z: -0.2, w: 4.0, h: 2.4, d: 3.4, rotY: 0, color: '#e2e8f0', material: 'stone', group: 'Structure' },
+      { label: 'Dalle toit', shape: 'box', x: -0.6, y: 5.22, z: -0.1, w: 4.5, h: 0.28, d: 3.9, rotY: 0, color: '#1e293b', material: 'metal', group: 'Toiture' },
+      { label: 'Baie vitrée', shape: 'window_panel', x: -0.6, y: 1.3, z: 1.92, w: 2.8, h: 2.0, d: 0.14, rotY: 0, color: '#38bdf8', material: 'glass', group: 'Façade' },
+      { label: 'Fenêtre étage', shape: 'window_panel', x: -0.6, y: 3.95, z: 1.52, w: 2.6, h: 1.3, d: 0.14, rotY: 0, color: '#38bdf8', material: 'glass', group: 'Façade' },
+      { label: 'Garde-corps', shape: 'box', x: 1.9, y: 3.1, z: 0.9, w: 1.2, h: 0.75, d: 1.8, rotY: 0, color: '#94a3b8', material: 'tinted_glass', group: 'Terrasse' },
+      { label: 'Terrasse', shape: 'box', x: 0, y: 0.1, z: 2.5, w: 5.2, h: 0.2, d: 1.4, rotY: 0, color: '#92400e', material: 'wood', group: 'Terrasse' },
     ],
   },
   {
     id: 'shop_front',
     label: 'Boutique / Magasin',
     category: 'house',
+    subCategory: 'building',
     primaryColor: '#0284c7',
     desc: 'Devanture colorée, auvent, vitrine et enseigne.',
     parts: [
-      { label: 'Façade', shape: 'box', x: 0, y: 1.75, z: 0, w: 4.6, h: 3.5, d: 3.2, rotY: 0, color: '#f8fafc', material: 'stone' },
-      { label: 'Corniche', shape: 'box', x: 0, y: 3.65, z: 0, w: 4.9, h: 0.35, d: 3.5, rotY: 0, color: '#0284c7', material: 'matte' },
-      { label: 'Auvent', shape: 'box', x: 0, y: 2.35, z: 1.95, w: 4.2, h: 0.22, d: 0.95, rotY: 0, color: '#ef4444', material: 'matte' },
-      { label: 'Enseigne', shape: 'box', x: 0, y: 3.0, z: 1.68, w: 2.8, h: 0.65, d: 0.16, rotY: 0, color: '#f59e0b', material: 'emissive' },
-      { label: 'Vitrine', shape: 'box', x: -0.95, y: 1.15, z: 1.62, w: 1.9, h: 1.6, d: 0.12, rotY: 0, color: '#38bdf8', material: 'glass' },
-      { label: 'Porte', shape: 'box', x: 1.15, y: 1.0, z: 1.62, w: 0.95, h: 2.0, d: 0.14, rotY: 0, color: '#78350f', material: 'wood' },
+      { label: 'Façade', shape: 'box', x: 0, y: 1.75, z: 0, w: 4.6, h: 3.5, d: 3.2, rotY: 0, color: '#f8fafc', material: 'stone', group: 'Structure' },
+      { label: 'Corniche', shape: 'box', x: 0, y: 3.65, z: 0, w: 4.9, h: 0.35, d: 3.5, rotY: 0, color: '#0284c7', material: 'plastic', group: 'Structure' },
+      { label: 'Auvent', shape: 'wedge', x: 0, y: 2.4, z: 1.95, w: 4.2, h: 0.32, d: 0.95, rotY: Math.PI, color: '#ef4444', material: 'matte', group: 'Façade' },
+      { label: 'Enseigne', shape: 'box', x: 0, y: 3.0, z: 1.68, w: 2.8, h: 0.65, d: 0.16, rotY: 0, color: '#f59e0b', material: 'emissive', group: 'Façade' },
+      { label: 'Vitrine', shape: 'window_panel', x: -0.95, y: 1.15, z: 1.62, w: 1.9, h: 1.6, d: 0.14, rotY: 0, color: '#38bdf8', material: 'glass', group: 'Façade' },
+      { label: 'Porte', shape: 'door_panel', x: 1.15, y: 1.0, z: 1.62, w: 0.95, h: 2.0, d: 0.16, rotY: 0, color: '#78350f', material: 'wood', group: 'Façade' },
     ],
   },
   {
     id: 'tower_block',
     label: 'Immeuble / Tour',
     category: 'house',
+    subCategory: 'building',
     primaryColor: '#475569',
     desc: 'Bâtiment à étages idéal pour composer un quartier urbain.',
     parts: [
-      { label: 'Tour', shape: 'box', x: 0, y: 3.6, z: 0, w: 3.6, h: 7.2, d: 3.4, rotY: 0, color: '#475569', material: 'stone' },
-      { label: 'Toit', shape: 'box', x: 0, y: 7.35, z: 0, w: 3.9, h: 0.3, d: 3.7, rotY: 0, color: '#1e293b', material: 'metal' },
-      { label: 'Hall', shape: 'box', x: 0, y: 0.85, z: 1.72, w: 1.6, h: 1.7, d: 0.14, rotY: 0, color: '#38bdf8', material: 'glass' },
-      { label: 'Étage 1', shape: 'box', x: 0, y: 2.9, z: 1.72, w: 2.6, h: 0.9, d: 0.1, rotY: 0, color: '#bae6fd', material: 'glass' },
-      { label: 'Étage 2', shape: 'box', x: 0, y: 4.5, z: 1.72, w: 2.6, h: 0.9, d: 0.1, rotY: 0, color: '#bae6fd', material: 'glass' },
-      { label: 'Étage 3', shape: 'box', x: 0, y: 6.1, z: 1.72, w: 2.6, h: 0.9, d: 0.1, rotY: 0, color: '#bae6fd', material: 'glass' },
-      { label: 'Antenne', shape: 'cylinder', x: 0.9, y: 8.35, z: 0, w: 0.14, h: 1.8, d: 0.14, rotY: 0, color: '#94a3b8', material: 'metal' },
+      { label: 'Tour', shape: 'box', x: 0, y: 3.6, z: 0, w: 3.6, h: 7.2, d: 3.4, rotY: 0, color: '#475569', material: 'stone', group: 'Structure' },
+      { label: 'Toit', shape: 'box', x: 0, y: 7.35, z: 0, w: 3.9, h: 0.3, d: 3.7, rotY: 0, color: '#1e293b', material: 'metal', group: 'Toiture' },
+      { label: 'Hall', shape: 'window_panel', x: 0, y: 0.85, z: 1.72, w: 1.6, h: 1.7, d: 0.14, rotY: 0, color: '#38bdf8', material: 'glass', group: 'Façade' },
+      { label: 'Étage 1', shape: 'window_panel', x: 0, y: 2.9, z: 1.72, w: 2.6, h: 0.9, d: 0.12, rotY: 0, color: '#bae6fd', material: 'glass', group: 'Façade' },
+      { label: 'Étage 2', shape: 'window_panel', x: 0, y: 4.5, z: 1.72, w: 2.6, h: 0.9, d: 0.12, rotY: 0, color: '#bae6fd', material: 'glass', group: 'Façade' },
+      { label: 'Étage 3', shape: 'window_panel', x: 0, y: 6.1, z: 1.72, w: 2.6, h: 0.9, d: 0.12, rotY: 0, color: '#bae6fd', material: 'glass', group: 'Façade' },
+      { label: 'Antenne', shape: 'axle', x: 0.9, y: 8.35, z: 0, w: 0.12, h: 1.8, d: 0.12, rotY: 0, color: '#cbd5e1', material: 'chrome', group: 'Toiture' },
+    ],
+  },
+  {
+    id: 'obj_wheel_suv',
+    label: 'Roue SUV complète',
+    category: 'object',
+    subCategory: 'wheel',
+    primaryColor: '#15181c',
+    desc: 'Pneu cranté caoutchouc, jante chrome 6 rayons et moyeu.',
+    parts: [
+      { label: 'Pneu SUV', shape: 'tire', x: 0, y: 0.9, z: 0, w: 1.8, h: 0.8, d: 1.8, rotX: 0, rotY: 0, rotZ: Math.PI / 2, color: '#15181c', material: 'rubber', group: 'Roue', detail: 18 },
+      { label: 'Jante 6 rayons', shape: 'rim', x: 0, y: 0.9, z: 0, w: 0.96, h: 0.68, d: 0.96, rotX: 0, rotY: 0, rotZ: Math.PI / 2, color: '#cbd5e1', material: 'chrome', group: 'Roue', detail: 6 },
+      { label: 'Moyeu central', shape: 'cylinder', x: 0, y: 0.9, z: 0, w: 0.34, h: 0.78, d: 0.34, rotX: 0, rotY: 0, rotZ: Math.PI / 2, color: '#334155', material: 'metal', group: 'Roue' },
+      { label: 'Écrou', shape: 'cylinder', x: 0, y: 0.9, z: 0, w: 0.14, h: 0.86, d: 0.14, rotX: 0, rotY: 0, rotZ: Math.PI / 2, color: '#f59e0b', material: 'chrome', group: 'Roue' },
+    ],
+  },
+  {
+    id: 'obj_chassis_4w',
+    label: 'Châssis 4 roues',
+    category: 'object',
+    subCategory: 'vehicle',
+    primaryColor: '#475569',
+    desc: 'Base véhicule prête à carrosser avec 2 essieux et 4 pneus.',
+    parts: [
+      { label: 'Plancher', shape: 'box', x: 0, y: 0.62, z: 0, w: 2.0, h: 0.24, d: 4.1, rotY: 0, color: '#334155', material: 'metal', group: 'Châssis' },
+      { label: 'Essieu AV', shape: 'axle', x: 0, y: 0.5, z: 1.28, w: 0.14, h: 2.35, d: 0.14, rotX: 0, rotY: 0, rotZ: Math.PI / 2, color: '#94a3b8', material: 'chrome', group: 'Châssis' },
+      { label: 'Essieu AR', shape: 'axle', x: 0, y: 0.5, z: -1.28, w: 0.14, h: 2.35, d: 0.14, rotX: 0, rotY: 0, rotZ: Math.PI / 2, color: '#94a3b8', material: 'chrome', group: 'Châssis' },
+      { label: 'Pneu AG', shape: 'tire', x: -1.12, y: 0.5, z: 1.28, w: 1.0, h: 0.42, d: 1.0, rotZ: Math.PI / 2, rotY: 0, color: '#15181c', material: 'rubber', group: 'Roue AG', detail: 14 },
+      { label: 'Jante AG', shape: 'rim', x: -1.12, y: 0.5, z: 1.28, w: 0.58, h: 0.36, d: 0.58, rotZ: Math.PI / 2, rotY: 0, color: '#e2e8f0', material: 'chrome', group: 'Roue AG', detail: 5 },
+      { label: 'Pneu AD', shape: 'tire', x: 1.12, y: 0.5, z: 1.28, w: 1.0, h: 0.42, d: 1.0, rotZ: Math.PI / 2, rotY: 0, color: '#15181c', material: 'rubber', group: 'Roue AD', detail: 14 },
+      { label: 'Jante AD', shape: 'rim', x: 1.12, y: 0.5, z: 1.28, w: 0.58, h: 0.36, d: 0.58, rotZ: Math.PI / 2, rotY: 0, color: '#e2e8f0', material: 'chrome', group: 'Roue AD', detail: 5 },
+      { label: 'Pneu RG', shape: 'tire', x: -1.12, y: 0.5, z: -1.28, w: 1.0, h: 0.42, d: 1.0, rotZ: Math.PI / 2, rotY: 0, color: '#15181c', material: 'rubber', group: 'Roue RG', detail: 14 },
+      { label: 'Jante RG', shape: 'rim', x: -1.12, y: 0.5, z: -1.28, w: 0.58, h: 0.36, d: 0.58, rotZ: Math.PI / 2, rotY: 0, color: '#e2e8f0', material: 'chrome', group: 'Roue RG', detail: 5 },
+      { label: 'Pneu RD', shape: 'tire', x: 1.12, y: 0.5, z: -1.28, w: 1.0, h: 0.42, d: 1.0, rotZ: Math.PI / 2, rotY: 0, color: '#15181c', material: 'rubber', group: 'Roue RD', detail: 14 },
+      { label: 'Jante RD', shape: 'rim', x: 1.12, y: 0.5, z: -1.28, w: 0.58, h: 0.36, d: 0.58, rotZ: Math.PI / 2, rotY: 0, color: '#e2e8f0', material: 'chrome', group: 'Roue RD', detail: 5 },
     ],
   },
   {
     id: 'obj_car',
-    label: 'Voiture custom',
+    label: 'Voiture neobloc',
     category: 'object',
+    subCategory: 'vehicle',
     primaryColor: '#ef4444',
-    desc: 'Châssis, cabine vitrée, phares et quatre roues.',
+    desc: 'Carrosserie biseautée, jantes chrome, pneus caoutchouc et phares.',
     parts: [
-      { label: 'Carrosserie', shape: 'box', x: 0, y: 0.68, z: 0, w: 2.0, h: 0.72, d: 3.9, rotY: 0, color: '#ef4444', material: 'metal' },
-      { label: 'Cabine', shape: 'box', x: 0, y: 1.28, z: -0.2, w: 1.75, h: 0.6, d: 2.0, rotY: 0, color: '#ef4444', material: 'metal' },
-      { label: 'Vitres', shape: 'box', x: 0, y: 1.27, z: -0.2, w: 1.65, h: 0.44, d: 2.06, rotY: 0, color: '#38bdf8', material: 'glass' },
-      { label: 'Roue AG', shape: 'cylinder', x: -0.98, y: 0.34, z: 1.15, w: 0.68, h: 0.28, d: 0.68, rotY: 0, color: '#1e293b', material: 'matte' },
-      { label: 'Roue AD', shape: 'cylinder', x: 0.98, y: 0.34, z: 1.15, w: 0.68, h: 0.28, d: 0.68, rotY: 0, color: '#1e293b', material: 'matte' },
-      { label: 'Roue RG', shape: 'cylinder', x: -0.98, y: 0.34, z: -1.15, w: 0.68, h: 0.28, d: 0.68, rotY: 0, color: '#1e293b', material: 'matte' },
-      { label: 'Roue RD', shape: 'cylinder', x: 0.98, y: 0.34, z: -1.15, w: 0.68, h: 0.28, d: 0.68, rotY: 0, color: '#1e293b', material: 'matte' },
-      { label: 'Phare', shape: 'box', x: 0, y: 0.7, z: 1.96, w: 1.6, h: 0.18, d: 0.08, rotY: 0, color: '#fef08a', material: 'emissive' },
+      { label: 'Carrosserie', shape: 'box', x: 0, y: 0.72, z: 0, w: 2.1, h: 0.68, d: 4.1, rotY: 0, color: '#ef4444', material: 'plastic', group: 'Carrosserie' },
+      { label: 'Capot avant', shape: 'wedge', x: 0, y: 1.12, z: 1.35, w: 1.98, h: 0.24, d: 1.25, rotY: Math.PI, color: '#dc2626', material: 'plastic', group: 'Carrosserie' },
+      { label: 'Cabine', shape: 'box', x: 0, y: 1.35, z: -0.25, w: 1.85, h: 0.62, d: 2.05, rotY: 0, color: '#ef4444', material: 'plastic', group: 'Carrosserie' },
+      { label: 'Vitres', shape: 'box', x: 0, y: 1.35, z: -0.25, w: 1.88, h: 0.44, d: 1.9, rotY: 0, color: '#1e293b', material: 'tinted_glass', group: 'Carrosserie' },
+      { label: 'Pneu AG', shape: 'tire', x: -1.06, y: 0.44, z: 1.22, w: 0.88, h: 0.34, d: 0.88, rotZ: Math.PI / 2, rotY: 0, color: '#15181c', material: 'rubber', group: 'Roue AG', detail: 14 },
+      { label: 'Jante AG', shape: 'rim', x: -1.06, y: 0.44, z: 1.22, w: 0.54, h: 0.29, d: 0.54, rotZ: Math.PI / 2, rotY: 0, color: '#e2e8f0', material: 'chrome', group: 'Roue AG', detail: 5 },
+      { label: 'Pneu AD', shape: 'tire', x: 1.06, y: 0.44, z: 1.22, w: 0.88, h: 0.34, d: 0.88, rotZ: Math.PI / 2, rotY: 0, color: '#15181c', material: 'rubber', group: 'Roue AD', detail: 14 },
+      { label: 'Jante AD', shape: 'rim', x: 1.06, y: 0.44, z: 1.22, w: 0.54, h: 0.29, d: 0.54, rotZ: Math.PI / 2, rotY: 0, color: '#e2e8f0', material: 'chrome', group: 'Roue AD', detail: 5 },
+      { label: 'Pneu RG', shape: 'tire', x: -1.06, y: 0.44, z: -1.22, w: 0.88, h: 0.34, d: 0.88, rotZ: Math.PI / 2, rotY: 0, color: '#15181c', material: 'rubber', group: 'Roue RG', detail: 14 },
+      { label: 'Jante RG', shape: 'rim', x: -1.06, y: 0.44, z: -1.22, w: 0.54, h: 0.29, d: 0.54, rotZ: Math.PI / 2, rotY: 0, color: '#e2e8f0', material: 'chrome', group: 'Roue RG', detail: 5 },
+      { label: 'Pneu RD', shape: 'tire', x: 1.06, y: 0.44, z: -1.22, w: 0.88, h: 0.34, d: 0.88, rotZ: Math.PI / 2, rotY: 0, color: '#15181c', material: 'rubber', group: 'Roue RD', detail: 14 },
+      { label: 'Jante RD', shape: 'rim', x: 1.06, y: 0.44, z: -1.22, w: 0.54, h: 0.29, d: 0.54, rotZ: Math.PI / 2, rotY: 0, color: '#e2e8f0', material: 'chrome', group: 'Roue RD', detail: 5 },
+      { label: 'Phare G', shape: 'box', x: -0.7, y: 0.76, z: 2.07, w: 0.45, h: 0.18, d: 0.08, rotY: 0, color: '#fef08a', material: 'emissive', group: 'Éclairage' },
+      { label: 'Phare D', shape: 'box', x: 0.7, y: 0.76, z: 2.07, w: 0.45, h: 0.18, d: 0.08, rotY: 0, color: '#fef08a', material: 'emissive', group: 'Éclairage' },
+    ],
+  },
+  {
+    id: 'obj_moto',
+    label: 'Moto custom',
+    category: 'object',
+    subCategory: 'vehicle',
+    primaryColor: '#f59e0b',
+    desc: 'Deux roues sport à rayons, cadre, selle et guidon.',
+    parts: [
+      { label: 'Pneu AV', shape: 'tire', x: 0, y: 0.5, z: 1.05, w: 1.0, h: 0.24, d: 1.0, rotZ: Math.PI / 2, rotY: 0, color: '#15181c', material: 'rubber', group: 'Roue AV', detail: 14 },
+      { label: 'Jante AV', shape: 'rim', x: 0, y: 0.5, z: 1.05, w: 0.68, h: 0.2, d: 0.68, rotZ: Math.PI / 2, rotY: 0, color: '#f59e0b', material: 'chrome', group: 'Roue AV', detail: 8 },
+      { label: 'Pneu AR', shape: 'tire', x: 0, y: 0.5, z: -1.0, w: 1.0, h: 0.3, d: 1.0, rotZ: Math.PI / 2, rotY: 0, color: '#15181c', material: 'rubber', group: 'Roue AR', detail: 14 },
+      { label: 'Jante AR', shape: 'rim', x: 0, y: 0.5, z: -1.0, w: 0.68, h: 0.24, d: 0.68, rotZ: Math.PI / 2, rotY: 0, color: '#f59e0b', material: 'chrome', group: 'Roue AR', detail: 8 },
+      { label: 'Garde-boue AV', shape: 'fender', x: 0, y: 0.65, z: 1.05, w: 1.12, h: 0.45, d: 0.34, rotY: Math.PI / 2, color: '#f59e0b', material: 'plastic', group: 'Cadre' },
+      { label: 'Réservoir', shape: 'box', x: 0, y: 1.02, z: 0.12, w: 0.52, h: 0.42, d: 1.35, rotY: 0, color: '#f59e0b', material: 'plastic', group: 'Cadre' },
+      { label: 'Selle', shape: 'box', x: 0, y: 0.94, z: -0.62, w: 0.46, h: 0.18, d: 0.82, rotY: 0, color: '#1e293b', material: 'rubber', group: 'Cadre' },
+      { label: 'Fourche', shape: 'axle', x: 0, y: 0.95, z: 0.88, w: 0.1, h: 1.05, d: 0.1, rotX: -0.35, rotY: 0, color: '#cbd5e1', material: 'chrome', group: 'Guidon' },
+      { label: 'Guidon', shape: 'axle', x: 0, y: 1.4, z: 0.72, w: 0.08, h: 1.05, d: 0.08, rotZ: Math.PI / 2, rotY: 0, color: '#e2e8f0', material: 'chrome', group: 'Guidon' },
+      { label: 'Phare', shape: 'sphere', x: 0, y: 1.12, z: 1.0, w: 0.28, h: 0.28, d: 0.28, rotY: 0, color: '#fef08a', material: 'emissive', group: 'Guidon' },
+    ],
+  },
+  {
+    id: 'obj_bench',
+    label: 'Banc urbain',
+    category: 'object',
+    subCategory: 'furniture',
+    primaryColor: '#92400e',
+    desc: 'Assise et dossier bois montés sur pieds acier.',
+    parts: [
+      { label: 'Assise', shape: 'box', x: 0, y: 0.62, z: 0, w: 2.6, h: 0.14, d: 0.68, rotY: 0, color: '#92400e', material: 'wood', group: 'Banc' },
+      { label: 'Dossier', shape: 'box', x: 0, y: 1.08, z: -0.28, w: 2.6, h: 0.56, d: 0.12, rotX: -0.15, rotY: 0, color: '#92400e', material: 'wood', group: 'Banc' },
+      { label: 'Pied G', shape: 'box', x: -1.05, y: 0.31, z: 0, w: 0.12, h: 0.62, d: 0.58, rotY: 0, color: '#1e293b', material: 'metal', group: 'Pieds' },
+      { label: 'Pied D', shape: 'box', x: 1.05, y: 0.31, z: 0, w: 0.12, h: 0.62, d: 0.58, rotY: 0, color: '#1e293b', material: 'metal', group: 'Pieds' },
     ],
   },
   {
     id: 'obj_counter',
     label: 'Comptoir / Stand',
     category: 'object',
+    subCategory: 'furniture',
     primaryColor: '#b45309',
     desc: 'Comptoir bois avec plateau et enseigne avant.',
     parts: [
-      { label: 'Base', shape: 'box', x: 0, y: 0.52, z: 0, w: 2.8, h: 1.04, d: 1.0, rotY: 0, color: '#78350f', material: 'wood' },
-      { label: 'Plateau', shape: 'box', x: 0, y: 1.1, z: 0, w: 3.0, h: 0.14, d: 1.2, rotY: 0, color: '#f8fafc', material: 'stone' },
-      { label: 'Façade', shape: 'box', x: 0, y: 0.55, z: 0.52, w: 2.4, h: 0.62, d: 0.06, rotY: 0, color: '#f59e0b', material: 'matte' },
+      { label: 'Base', shape: 'box', x: 0, y: 0.52, z: 0, w: 2.8, h: 1.04, d: 1.0, rotY: 0, color: '#78350f', material: 'wood', group: 'Stand' },
+      { label: 'Plateau', shape: 'box', x: 0, y: 1.1, z: 0, w: 3.0, h: 0.14, d: 1.2, rotY: 0, color: '#f8fafc', material: 'stone', group: 'Stand' },
+      { label: 'Façade', shape: 'box', x: 0, y: 0.55, z: 0.52, w: 2.4, h: 0.62, d: 0.06, rotY: 0, color: '#f59e0b', material: 'plastic', group: 'Stand' },
     ],
   },
   {
     id: 'obj_lamp',
     label: 'Lampadaire design',
     category: 'object',
+    subCategory: 'prop',
     primaryColor: '#f59e0b',
     desc: 'Socle pierre, mât métal et globe lumineux.',
     parts: [
-      { label: 'Socle', shape: 'cylinder', x: 0, y: 0.18, z: 0, w: 0.58, h: 0.36, d: 0.58, rotY: 0, color: '#334155', material: 'stone' },
-      { label: 'Mât', shape: 'cylinder', x: 0, y: 2.0, z: 0, w: 0.16, h: 3.6, d: 0.16, rotY: 0, color: '#1e293b', material: 'metal' },
-      { label: 'Globe', shape: 'sphere', x: 0, y: 3.95, z: 0, w: 0.72, h: 0.72, d: 0.72, rotY: 0, color: '#fde047', material: 'emissive' },
+      { label: 'Socle', shape: 'cylinder', x: 0, y: 0.18, z: 0, w: 0.58, h: 0.36, d: 0.58, rotY: 0, color: '#334155', material: 'stone', group: 'Lampadaire' },
+      { label: 'Mât', shape: 'axle', x: 0, y: 2.0, z: 0, w: 0.16, h: 3.6, d: 0.16, rotY: 0, color: '#1e293b', material: 'metal', group: 'Lampadaire' },
+      { label: 'Globe', shape: 'sphere', x: 0, y: 3.95, z: 0, w: 0.72, h: 0.72, d: 0.72, rotY: 0, color: '#fde047', material: 'emissive', group: 'Lampadaire' },
     ],
   },
   {
     id: 'obj_arch',
     label: 'Arche / Portail',
     category: 'object',
+    subCategory: 'prop',
     primaryColor: '#f59e0b',
     desc: 'Deux piliers et une grande arche décorative.',
     parts: [
-      { label: 'Pilier G', shape: 'box', x: -1.4, y: 1.4, z: 0, w: 0.55, h: 2.8, d: 0.55, rotY: 0, color: '#e2d9c5', material: 'stone' },
-      { label: 'Pilier D', shape: 'box', x: 1.4, y: 1.4, z: 0, w: 0.55, h: 2.8, d: 0.55, rotY: 0, color: '#e2d9c5', material: 'stone' },
-      { label: 'Arche', shape: 'arch', x: 0, y: 2.6, z: 0, w: 3.3, h: 1.6, d: 0.55, rotY: 0, color: '#f59e0b', material: 'matte' },
+      { label: 'Pilier G', shape: 'box', x: -1.4, y: 1.4, z: 0, w: 0.55, h: 2.8, d: 0.55, rotY: 0, color: '#e2d9c5', material: 'stone', group: 'Arche' },
+      { label: 'Pilier D', shape: 'box', x: 1.4, y: 1.4, z: 0, w: 0.55, h: 2.8, d: 0.55, rotY: 0, color: '#e2d9c5', material: 'stone', group: 'Arche' },
+      { label: 'Arche', shape: 'arch', x: 0, y: 2.6, z: 0, w: 3.3, h: 1.6, d: 0.55, rotY: 0, color: '#f59e0b', material: 'matte', group: 'Arche' },
     ],
   },
   {
     id: 'obj_tree',
     label: 'Arbre stylisé',
     category: 'object',
+    subCategory: 'prop',
     primaryColor: '#22c55e',
     desc: 'Tronc bois et feuillage en plusieurs étages.',
     parts: [
-      { label: 'Tronc', shape: 'cylinder', x: 0, y: 1.0, z: 0, w: 0.48, h: 2.0, d: 0.48, rotY: 0, color: '#78350f', material: 'wood' },
-      { label: 'Feuillage bas', shape: 'cone', x: 0, y: 2.5, z: 0, w: 2.2, h: 1.8, d: 2.2, rotY: 0, color: '#15803d', material: 'matte' },
-      { label: 'Feuillage haut', shape: 'cone', x: 0, y: 3.55, z: 0, w: 1.6, h: 1.5, d: 1.6, rotY: 0, color: '#22c55e', material: 'matte' },
+      { label: 'Tronc', shape: 'cylinder', x: 0, y: 1.0, z: 0, w: 0.48, h: 2.0, d: 0.48, rotY: 0, color: '#78350f', material: 'wood', group: 'Arbre' },
+      { label: 'Feuillage bas', shape: 'cone', x: 0, y: 2.5, z: 0, w: 2.2, h: 1.8, d: 2.2, rotY: 0, color: '#15803d', material: 'matte', group: 'Arbre' },
+      { label: 'Feuillage haut', shape: 'cone', x: 0, y: 3.55, z: 0, w: 1.6, h: 1.5, d: 1.6, rotY: 0, color: '#22c55e', material: 'matte', group: 'Arbre' },
     ],
   },
   {
     id: 'obj_blank',
     label: 'Bloc vierge',
     category: 'object',
+    subCategory: 'prop',
     primaryColor: '#38bdf8',
     desc: 'Partez d’un bloc simple et assemblez votre propre modèle.',
     parts: [
-      { label: 'Socle', shape: 'box', x: 0, y: 0.6, z: 0, w: 1.2, h: 1.2, d: 1.2, rotY: 0, color: '#38bdf8', material: 'matte' },
+      { label: 'Socle', shape: 'box', x: 0, y: 0.6, z: 0, w: 1.2, h: 1.2, d: 1.2, rotY: 0, color: '#38bdf8', material: 'plastic', group: 'Base' },
     ],
   },
 ];
 
 export function cloneBlueprintParts(blueprint: AssetBlueprint): CustomAssetPart[] {
   return blueprint.parts.map((part, i) => ({
+    rotX: 0,
+    rotZ: 0,
+    visible: true,
+    locked: false,
     ...part,
     id: `part-${Date.now()}-${i}-${Math.floor(Math.random() * 1000)}`,
   }));
+}
+
+export function createMirroredPart(
+  part: CustomAssetPart,
+  axis: 'x' | 'y' | 'z'
+): CustomAssetPart {
+  const nextX = axis === 'x' ? -part.x : part.x;
+  const nextY = axis === 'y' ? Math.max(0, 2 - part.y) : part.y;
+  const nextZ = axis === 'z' ? -part.z : part.z;
+  const nextRotX = axis === 'z' || axis === 'y' ? -(part.rotX ?? 0) : part.rotX ?? 0;
+  const nextRotY = axis === 'x' || axis === 'z' ? -part.rotY : part.rotY;
+  const nextRotZ = axis === 'x' || axis === 'y' ? -(part.rotZ ?? 0) : part.rotZ ?? 0;
+  const suffix = axis === 'x' ? ' (Miroir X)' : axis === 'z' ? ' (Miroir Z)' : ' (Miroir Y)';
+  return {
+    ...part,
+    id: `part-${Date.now()}-m-${Math.floor(Math.random() * 1000)}`,
+    label: part.label.replace(/\s*\(Miroir [XYZ]\)$/, '') + suffix,
+    x: Number(nextX.toFixed(2)),
+    y: Number(nextY.toFixed(2)),
+    z: Number(nextZ.toFixed(2)),
+    rotX: Number(nextRotX.toFixed(3)),
+    rotY: Number(nextRotY.toFixed(3)),
+    rotZ: Number(nextRotZ.toFixed(3)),
+    mirrorId: part.id,
+  };
 }
 
 export function createSceneObjectFromAsset(asset: SavedAssetRecord, index: number): SceneObject {

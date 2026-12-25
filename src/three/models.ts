@@ -665,9 +665,21 @@ export function createCharacterRig(config: CharacterConfig, maxAnisotropy: numbe
   root.scale.setScalar(config.scale);
   root.userData.characterId = config.id;
 
-  const skinMat = new THREE.MeshStandardMaterial({ color: config.skinColor, roughness: 0.68, metalness: 0.02 });
-  const hairMat = new THREE.MeshStandardMaterial({ color: config.hairColor, roughness: 0.88, metalness: 0.0 });
-  const beadMat = new THREE.MeshStandardMaterial({ color: '#fbbf24', roughness: 0.25, metalness: 0.6 });
+  const skinMat = new THREE.MeshPhysicalMaterial({
+    color: config.skinColor,
+    roughness: 0.42,
+    metalness: 0.02,
+    clearcoat: 0.22,
+    clearcoatRoughness: 0.48,
+  });
+  const hairMat = new THREE.MeshPhysicalMaterial({
+    color: config.hairColor,
+    roughness: 0.56,
+    metalness: 0.0,
+    clearcoat: 0.14,
+    clearcoatRoughness: 0.55,
+  });
+  const beadMat = new THREE.MeshStandardMaterial({ color: '#fbbf24', roughness: 0.22, metalness: 0.72 });
 
   const shirtTex = createShirtTexture(
     config.shirtPattern,
@@ -702,7 +714,6 @@ export function createCharacterRig(config: CharacterConfig, maxAnisotropy: numbe
       : shirtMat;
   const pantsMat = new THREE.MeshStandardMaterial({ color: config.pantsColor, roughness: 0.84, metalness: 0.02 });
   const shoeMat = new THREE.MeshStandardMaterial({ color: config.shoeColor, roughness: 0.45, metalness: 0.05 });
-  const soleMat = new THREE.MeshStandardMaterial({ color: '#e5e7eb', roughness: 0.55, metalness: 0.0 });
 
   // Ground contact shadow
   const shadowPlane = new THREE.Mesh(
@@ -758,13 +769,35 @@ export function createCharacterRig(config: CharacterConfig, maxAnisotropy: numbe
         legPivot.add(cuff);
       }
     }
-    const shoe = new THREE.Mesh(new RoundedBoxGeometry(0.4, 0.16, 0.48, 2, 0.03), shoeMat);
-    shoe.position.set(0, -0.78, 0.04);
+    // Detailed Roblox/TikTok sneaker (colored upper, crisp white midsole, toe cap, laces & outsole tread)
+    const shoe = new THREE.Mesh(new RoundedBoxGeometry(0.41, 0.15, 0.5, 2, 0.04), shoeMat);
+    shoe.position.set(0, -0.775, 0.045);
     shoe.castShadow = true;
     legPivot.add(shoe);
-    const sole = new THREE.Mesh(new THREE.BoxGeometry(0.41, 0.06, 0.5), soleMat);
-    sole.position.set(0, -0.89, 0.04);
-    legPivot.add(sole);
+    const whiteTrimMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.42, metalness: 0.02 });
+    const midsole = new THREE.Mesh(new RoundedBoxGeometry(0.425, 0.075, 0.52, 1, 0.02), whiteTrimMat);
+    midsole.position.set(0, -0.865, 0.045);
+    legPivot.add(midsole);
+    const outsole = new THREE.Mesh(
+      new THREE.BoxGeometry(0.42, 0.026, 0.51),
+      new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.78 })
+    );
+    outsole.position.set(0, -0.908, 0.045);
+    legPivot.add(outsole);
+    // White toe cap
+    const toeCap = new THREE.Mesh(new RoundedBoxGeometry(0.39, 0.095, 0.16, 2, 0.03), whiteTrimMat);
+    toeCap.position.set(0, -0.815, 0.24);
+    legPivot.add(toeCap);
+    // Crisp white laces bar on top of sneaker
+    const laces = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.035, 0.17), whiteTrimMat);
+    laces.position.set(0, -0.695, 0.12);
+    legPivot.add(laces);
+    // Side sneaker stripes
+    for (const sx of [-0.205, 0.205]) {
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.045, 0.24), whiteTrimMat);
+      stripe.position.set(sx, -0.775, 0.02);
+      legPivot.add(stripe);
+    }
     return legPivot;
   };
 
@@ -859,8 +892,21 @@ export function createCharacterRig(config: CharacterConfig, maxAnisotropy: numbe
       spot.position.set(sx, 1.84, 0.31);
       bodyPivot.add(spot);
     }
+    // Flowing crimson royal cape with gold hem trim
+    const capeMat = new THREE.MeshStandardMaterial({ color: '#991b1b', roughness: 0.72, side: THREE.DoubleSide });
+    const cape = new THREE.Mesh(new RoundedBoxGeometry(0.98, 1.38, 0.08, 1, 0.03), capeMat);
+    cape.position.set(0, 1.18, -0.32);
+    cape.rotation.x = 0.08;
+    cape.castShadow = true;
+    bodyPivot.add(cape);
+    const goldHem = new THREE.Mesh(
+      new THREE.BoxGeometry(1.0, 0.09, 0.1),
+      new THREE.MeshStandardMaterial({ color: '#fbbf24', metalness: 0.85, roughness: 0.22 })
+    );
+    goldHem.position.set(0, 0.52, -0.37);
+    bodyPivot.add(goldHem);
   } else if (config.shirtPattern === 'mayor') {
-    // Diagonal 3D tricolor sash + gold tassel
+    // Diagonal 3D tricolor sash + gold tassel + chunky silver Cuban chain (matching TikTok mayor look!)
     const sashGroup = new THREE.Group();
     sashGroup.position.set(0, 1.39, 0.25);
     sashGroup.rotation.z = 0.76;
@@ -877,6 +923,15 @@ export function createCharacterRig(config: CharacterConfig, maxAnisotropy: numbe
     );
     tassel.position.set(0.32, 0.98, 0.27);
     bodyPivot.add(tassel);
+    // Gleaming metallic silver Cuban link chain
+    const chromeMat = new THREE.MeshPhysicalMaterial({ color: '#e2e8f0', metalness: 0.95, roughness: 0.14, clearcoat: 0.5 });
+    const chain = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.032, 8, 18, Math.PI), chromeMat);
+    chain.position.set(0, 1.73, 0.25);
+    chain.rotation.z = Math.PI;
+    bodyPivot.add(chain);
+    const pendant = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 0.05), chromeMat);
+    pendant.position.set(0, 1.46, 0.26);
+    bodyPivot.add(pendant);
   }
 
   // Backpack accessory on torso
@@ -931,7 +986,7 @@ export function createCharacterRig(config: CharacterConfig, maxAnisotropy: numbe
       cuff.position.y = -0.57;
       armPivot.add(cuff);
     }
-    const hand = new THREE.Mesh(new RoundedBoxGeometry(0.32, 0.24, 0.32, 2, 0.06), skinMat);
+    const hand = new THREE.Mesh(new RoundedBoxGeometry(0.31, 0.24, 0.31, 3, 0.08), skinMat);
     hand.position.y = -0.68;
     hand.castShadow = true;
     armPivot.add(hand);
@@ -950,14 +1005,14 @@ export function createCharacterRig(config: CharacterConfig, maxAnisotropy: numbe
   headPivot.position.set(0, 1.88, 0);
   bodyPivot.add(headPivot);
 
-  // Lazy-cache facial expression textures (open + blink) on first use so boot stays instant even with 15 expressions
+  // Lazy-cache transparent facial decal textures (open + blink) so curved Roblox head has zero seams
   const faceTextures: Partial<Record<ExpressionType, { open: THREE.CanvasTexture; blink: THREE.CanvasTexture }>> = {};
   const getFaceTexture = (ex: ExpressionType, blink: boolean): THREE.CanvasTexture => {
     let pair = faceTextures[ex];
     if (!pair) {
       pair = {
-        open: createFaceTexture(config.skinColor, ex, false, maxAnisotropy),
-        blink: createFaceTexture(config.skinColor, ex, true, maxAnisotropy),
+        open: createFaceTexture(config.skinColor, ex, false, maxAnisotropy, true),
+        blink: createFaceTexture(config.skinColor, ex, true, maxAnisotropy, true),
       };
       faceTextures[ex] = pair;
     }
@@ -966,24 +1021,41 @@ export function createCharacterRig(config: CharacterConfig, maxAnisotropy: numbe
 
   const faceMaterial = new THREE.MeshStandardMaterial({
     map: getFaceTexture(config.expression, false),
-    roughness: 0.64,
+    transparent: true,
+    alphaTest: 0.04,
+    roughness: 0.4,
     metalness: 0.0,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
   });
 
-  const head = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.6, 0.6), [
-    skinMat, skinMat, skinMat, skinMat, faceMaterial, skinMat,
-  ]);
+  // Iconic beveled cylindrical Roblox-style head using LatheGeometry
+  const headProfile = [
+    new THREE.Vector2(0.0, -0.31),
+    new THREE.Vector2(0.21, -0.31),
+    new THREE.Vector2(0.295, -0.27),
+    new THREE.Vector2(0.335, -0.18),
+    new THREE.Vector2(0.338, 0.0),
+    new THREE.Vector2(0.335, 0.18),
+    new THREE.Vector2(0.295, 0.27),
+    new THREE.Vector2(0.21, 0.31),
+    new THREE.Vector2(0.0, 0.31),
+  ];
+  const headGeo = new THREE.LatheGeometry(headProfile, 24);
+  const head = new THREE.Mesh(headGeo, skinMat);
   head.position.y = 0.34;
   head.castShadow = true;
   head.receiveShadow = true;
   headPivot.add(head);
 
-  const earGeo = new THREE.BoxGeometry(0.08, 0.16, 0.12);
-  const leftEar = new THREE.Mesh(earGeo, skinMat);
-  leftEar.position.set(-0.33, 0.33, 0);
-  const rightEar = new THREE.Mesh(earGeo, skinMat);
-  rightEar.position.set(0.33, 0.33, 0);
-  headPivot.add(leftEar, rightEar);
+  // Curved facial decal mapped seamlessly onto the front of the cylinder head
+  const faceDecal = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.343, 0.343, 0.5, 20, 1, true, -0.78, 1.56),
+    faceMaterial
+  );
+  faceDecal.position.y = 0.33;
+  headPivot.add(faceDecal);
 
   // Hair & optional hat / glasses
   const hairGroup = buildHairMesh(config.hairStyle, hairMat, beadMat);
@@ -1599,12 +1671,12 @@ export function createEnvironment(preset: ScenePresetId, maxAnisotropy: number):
   }
 
   const bldgConfigs = [
-    { x: -15.5, z: 2, w: 6.5, h: 6.2, d: 8.5, wall: '#fef08a', awning: ['#0ea5e9', '#ffffff'], sign: 'BOUTIQUE' },
-    { x: -16.0, z: -26, w: 7.2, h: 8.0, d: 9.5, wall: '#fde68a', awning: ['#f97316', '#fef3c7'], sign: 'CAFÉ' },
-    { x: -15.2, z: -39, w: 6.8, h: 6.8, d: 8.2, wall: '#fed7aa', awning: ['#ef4444', '#ffffff'], sign: 'MARCHÉ' },
-    { x: 15.5, z: 1.5, w: 6.8, h: 6.5, d: 8.5, wall: '#fef3c7', awning: ['#ef4444', '#ffffff'], sign: 'SALON' },
-    { x: 16.0, z: -25.5, w: 7.2, h: 8.6, d: 9.2, wall: '#e0f2fe', awning: ['#facc15', '#1d4ed8'], sign: 'PHARMACIE' },
-    { x: 15.4, z: -39, w: 7.0, h: 7.2, d: 8.8, wall: '#fde68a', awning: ['#16a34a', '#ffffff'], sign: 'CYBER' },
+    { x: -15.5, z: 2, w: 6.5, h: 6.4, d: 8.5, wall: '#bbf7d0', awning: ['#16a34a', '#ffffff'], sign: 'GROCERY' },
+    { x: -16.0, z: -26, w: 7.2, h: 8.2, d: 9.5, wall: '#fde68a', awning: ['#f97316', '#fef3c7'], sign: 'BOULANGERIE' },
+    { x: -15.2, z: -39, w: 6.8, h: 7.0, d: 8.2, wall: '#fed7aa', awning: ['#ef4444', '#ffffff'], sign: 'MARCHÉ' },
+    { x: 15.5, z: 1.5, w: 6.8, h: 6.6, d: 8.5, wall: '#fecdd3', awning: ['#e11d48', '#ffffff'], sign: 'SALON' },
+    { x: 16.0, z: -25.5, w: 7.2, h: 8.8, d: 9.2, wall: '#e0f2fe', awning: ['#0284c7', '#facc15'], sign: 'PHARMACIE' },
+    { x: 15.4, z: -39, w: 7.0, h: 7.4, d: 8.8, wall: '#ddd6fe', awning: ['#7c3aed', '#fbbf24'], sign: 'PALAIS' },
   ];
   const windowMat = track(
     new THREE.MeshStandardMaterial({ color: '#1e293b', emissive: '#38bdf8', emissiveIntensity: 0.08, roughness: 0.2, metalness: 0.5 })
@@ -1649,6 +1721,22 @@ export function createEnvironment(preset: ScenePresetId, maxAnisotropy: number):
       const win = new THREE.Mesh(track(new THREE.BoxGeometry(0.14, 1.35, 1.25)), windowMat);
       win.position.set(faceSign * (b.w / 2 + 0.06), b.h - 1.65, wz);
       g.add(win);
+      // White window frame border + flower planter box with colorful blooms
+      const sill = new THREE.Mesh(
+        track(new THREE.BoxGeometry(0.32, 0.2, 1.42)),
+        track(new THREE.MeshStandardMaterial({ color: '#78350f', roughness: 0.78 }))
+      );
+      sill.position.set(faceSign * (b.w / 2 + 0.16), b.h - 2.38, wz);
+      g.add(sill);
+      const bloomColors = ['#facc15', '#fb7185', '#f472b6'];
+      for (let bi = -1; bi <= 1; bi++) {
+        const bloom = new THREE.Mesh(
+          track(new THREE.SphereGeometry(0.13, 8, 6)),
+          track(new THREE.MeshStandardMaterial({ color: bloomColors[(bi + 1) % 3], roughness: 0.65 }))
+        );
+        bloom.position.set(faceSign * (b.w / 2 + 0.2), b.h - 2.22, wz + bi * 0.36);
+        g.add(bloom);
+      }
     }
     if (preset === 'marche') {
       const stall = new THREE.Mesh(
@@ -1662,15 +1750,88 @@ export function createEnvironment(preset: ScenePresetId, maxAnisotropy: number):
     root.add(g);
   }
 
-  const farMat = track(new THREE.MeshStandardMaterial({ color: '#93c5fd', roughness: 0.9 }));
-  for (const [fx, fz, fw, fh, fd] of [
+  // Cheerful waving flag next to roundabout (matching viral TikTok city squares!)
+  const flagGroup = new THREE.Group();
+  flagGroup.position.set(4.5, 0.3, -13);
+  const flagPole = new THREE.Mesh(
+    track(new THREE.CylinderGeometry(0.08, 0.1, 8.2, 10)),
+    metalMat
+  );
+  flagPole.position.y = 4.1;
+  flagGroup.add(flagPole);
+  const flagFinial = new THREE.Mesh(track(new THREE.SphereGeometry(0.16, 10, 8)), goldMat);
+  flagFinial.position.y = 8.28;
+  flagGroup.add(flagFinial);
+  const flagCanvas = document.createElement('canvas');
+  flagCanvas.width = 256;
+  flagCanvas.height = 160;
+  const fctx = flagCanvas.getContext('2d')!;
+  fctx.fillStyle = '#0284c7';
+  fctx.fillRect(0, 0, 256, 160);
+  fctx.strokeStyle = '#facc15';
+  fctx.lineWidth = 34;
+  fctx.beginPath();
+  fctx.moveTo(0, 160);
+  fctx.lineTo(256, 0);
+  fctx.stroke();
+  fctx.strokeStyle = '#dc2626';
+  fctx.lineWidth = 20;
+  fctx.beginPath();
+  fctx.moveTo(0, 160);
+  fctx.lineTo(256, 0);
+  fctx.stroke();
+  fctx.fillStyle = '#facc15';
+  fctx.beginPath();
+  fctx.arc(46, 44, 20, 0, Math.PI * 2);
+  fctx.fill();
+  const flagTex = track(new THREE.CanvasTexture(flagCanvas));
+  flagTex.colorSpace = THREE.SRGBColorSpace;
+  const flagBanner = new THREE.Mesh(
+    track(new THREE.PlaneGeometry(3.2, 1.9, 6, 1)),
+    track(new THREE.MeshStandardMaterial({ map: flagTex, side: THREE.DoubleSide, roughness: 0.65 }))
+  );
+  flagBanner.position.set(1.6, 7.15, 0);
+  flagGroup.add(flagBanner);
+  root.add(flagGroup);
+
+  // Pastel distant skyline buildings for lively depth
+  const farColors = ['#bae6fd', '#fde68a', '#fecdd3', '#bbf7d0', '#ddd6fe', '#fed7aa'];
+  [
     [-22, -62, 10, 14, 8], [-8, -68, 12, 18, 9], [8, -66, 11, 15, 8],
     [24, -60, 13, 19, 9], [-36, -54, 14, 11, 10], [36, -52, 15, 12, 10],
-  ]) {
-    const tower = new THREE.Mesh(track(new THREE.BoxGeometry(fw, fh, fd)), farMat);
+  ].forEach(([fx, fz, fw, fh, fd], idx) => {
+    const tower = new THREE.Mesh(
+      track(new THREE.BoxGeometry(fw, fh, fd)),
+      track(new THREE.MeshStandardMaterial({ color: farColors[idx % farColors.length], roughness: 0.88 }))
+    );
     tower.position.set(fx, fh / 2, fz);
     root.add(tower);
-  }
+  });
+
+  // Iconic distant snow-capped mountain peak silhouette (matching Screenshot_20261225_001507!)
+  const mtnGroup = new THREE.Group();
+  mtnGroup.position.set(-28, 0, -94);
+  const mtnBase = new THREE.Mesh(
+    track(new THREE.ConeGeometry(28, 38, 7)),
+    track(new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.95 }))
+  );
+  mtnBase.position.y = 19;
+  mtnGroup.add(mtnBase);
+  const snowCap = new THREE.Mesh(
+    track(new THREE.ConeGeometry(12.2, 16.5, 7)),
+    track(new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.72 }))
+  );
+  snowCap.position.y = 30.2;
+  mtnGroup.add(snowCap);
+  root.add(mtnGroup);
+
+  const hillRight = new THREE.Mesh(
+    track(new THREE.SphereGeometry(24, 16, 12)),
+    track(new THREE.MeshStandardMaterial({ color: '#4ade80', roughness: 0.95 }))
+  );
+  hillRight.scale.set(1.6, 0.45, 0.8);
+  hillRight.position.set(32, -1, -86);
+  root.add(hillRight);
 
   return {
     root,
@@ -1678,6 +1839,9 @@ export function createEnvironment(preset: ScenePresetId, maxAnisotropy: number):
     fountainJets,
     lampLights,
     palmCrowns,
+    update: (time: number) => {
+      flagBanner.rotation.y = Math.sin(time * 2.8) * 0.16;
+    },
     dispose: () => disposables.forEach((d) => d.dispose()),
   };
 }

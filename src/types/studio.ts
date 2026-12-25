@@ -173,15 +173,40 @@ export type SceneObjectType =
 
 export type CustomAssetCategory = 'house' | 'object';
 
+export type CustomAssetSubCategory =
+  | 'building'
+  | 'vehicle'
+  | 'wheel'
+  | 'furniture'
+  | 'prop';
+
 export type CustomAssetPartShape =
   | 'box'
   | 'cylinder'
   | 'cone'
   | 'sphere'
   | 'roof_gable'
-  | 'arch';
+  | 'arch'
+  | 'tire'
+  | 'rim'
+  | 'axle'
+  | 'fender'
+  | 'wedge'
+  | 'dome'
+  | 'window_panel'
+  | 'door_panel';
 
-export type CustomAssetMaterial = 'matte' | 'wood' | 'metal' | 'glass' | 'stone' | 'emissive';
+export type CustomAssetMaterial =
+  | 'matte'
+  | 'wood'
+  | 'metal'
+  | 'glass'
+  | 'stone'
+  | 'emissive'
+  | 'rubber'
+  | 'chrome'
+  | 'plastic'
+  | 'tinted_glass';
 
 export interface CustomAssetPart {
   id: string;
@@ -194,8 +219,15 @@ export interface CustomAssetPart {
   h: number;
   d: number;
   rotY: number;
+  rotX?: number;
+  rotZ?: number;
   color: string;
   material: CustomAssetMaterial;
+  visible?: boolean;
+  locked?: boolean;
+  group?: string;
+  mirrorId?: string;
+  detail?: number;
 }
 
 export interface SceneObject {
@@ -416,9 +448,11 @@ export interface SavedAssetRecord {
   id: string;
   name: string;
   category: CustomAssetCategory;
+  subCategory?: CustomAssetSubCategory;
   primaryColor: string;
   savedAt: number;
   parts: CustomAssetPart[];
+  thumbnailDataUrl?: string;
 }
 
 export interface MediaRecord {

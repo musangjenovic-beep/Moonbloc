@@ -251,17 +251,25 @@ export function SceneModelerPanel({
                 title={`Intégrer ${asset.name} dans la scène`}
                 className="group flex min-h-[56px] min-w-0 flex-col justify-between rounded-lg border border-amber-500/30 bg-amber-500/[0.06] p-2 text-left transition-colors hover:border-amber-400 hover:bg-amber-500/[0.14] cursor-pointer"
               >
-                <div className="flex w-full items-center justify-between">
-                  {asset.category === 'house' ? (
-                    <Home className="h-3.5 w-3.5 text-amber-300" />
-                  ) : (
-                    <Box className="h-3.5 w-3.5 text-amber-300" />
-                  )}
-                  <span
-                    className="h-3.5 w-3.5 rounded border border-white/20"
-                    style={{ backgroundColor: asset.primaryColor }}
+                {asset.thumbnailDataUrl ? (
+                  <img
+                    src={asset.thumbnailDataUrl}
+                    alt={asset.name}
+                    className="h-12 w-full rounded object-cover"
                   />
-                </div>
+                ) : (
+                  <div className="flex w-full items-center justify-between">
+                    {asset.category === 'house' ? (
+                      <Home className="h-3.5 w-3.5 text-amber-300" />
+                    ) : (
+                      <Box className="h-3.5 w-3.5 text-amber-300" />
+                    )}
+                    <span
+                      className="h-3.5 w-3.5 rounded border border-white/20"
+                      style={{ backgroundColor: asset.primaryColor }}
+                    />
+                  </div>
+                )}
                 <span className="mt-1.5 flex w-full items-center justify-between gap-1 truncate text-[10px] font-semibold text-amber-100">
                   <span className="truncate">{asset.name}</span>
                   <Plus className="h-3 w-3 shrink-0 text-amber-300" />
