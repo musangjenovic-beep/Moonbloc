@@ -1,6 +1,7 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlignCenterHorizontal,
+  ArrowLeftRight,
   Camera,
   ChevronDown,
   ChevronLeft,
@@ -10,6 +11,7 @@ import {
   Copy,
   Files,
   Film,
+  Minus,
   Pause,
   Play,
   Plus,
@@ -23,6 +25,7 @@ import {
   Undo2,
   User,
   Volume2,
+  X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -31,6 +34,7 @@ import type {
   ClipboardClip,
   StudioProject,
   TimelineClipRef,
+  TransitionType,
   VoiceRecordingState,
 } from '../types/studio';
 
@@ -60,6 +64,9 @@ interface TimelineProProps {
   onCenterClip: () => void;
   onDeleteClip: () => void;
   onMoveClip: (clip: TimelineClipRef, newStart: number) => void;
+  onResizeClip: (clip: TimelineClipRef, newStart: number, newEnd: number) => void;
+  onUpdateSceneTransition: (sceneId: string, transition: TransitionType, duration: number) => void;
+  onTestTransition: (sceneStartTime: number, transitionDuration: number) => void;
   onAddScene: () => void;
   onAddCameraKey: () => void;
   onAddActionClip: () => void;
@@ -107,6 +114,9 @@ export function TimelinePro({
   onCenterClip,
   onDeleteClip,
   onMoveClip,
+  onResizeClip,
+  onUpdateSceneTransition,
+  onTestTransition,
   onAddScene,
   onAddCameraKey,
   onAddActionClip,
@@ -116,12 +126,31 @@ export function TimelinePro({
   voiceRecording,
 }: TimelineProProps) {
   const [zoom, setZoom] = useState(1);
+  const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const [transitionPopover, setTransitionPopover] = useState<{
+    sceneId: string;
+    x: number;
+  } | null>(null);
+
+  const sectionRef = useRef<HTMLElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const addMenuRef = useRef<HTMLDivElement | null>(null);
+  const popoverRef = useRef<HTMLDivElement | null>(null);
   const draggingPlayheadRef = useRef(false);
+
   const clipDragRef = useRef<{
     clip: TimelineClipRef;
     startX: number;
     originStart: number;
+    laneWidth: number;
+  } | null>(null);
+
+  const clipResizeRef = useRef<{
+    clip: TimelineClipRef;
+    edge: 'left' | 'right';
+    startX: number;
+    originStart: number;
+    originEnd: number;
     laneWidth: number;
   } | null>(null);
 
@@ -130,6 +159,35 @@ export function TimelinePro({
   const frameDuration = 1 / fps;
   const trackWidthPx = Math.max(760, Math.round(duration * 72 * zoom));
   const selectedChar = project.characters.find((c) => c.id === selectedCharId);
+
+  // Close popovers on outside click / Escape
+  useEffect(() => {
+    if (!addMenuOpen && !transitionPopover) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (addMenuOpen && addMenuRef.current && !addMenuRef.current.contains(target)) {
+        setAddMenuOpen(false);
+      }
+      if (transitionPopover && popoverRef.current && !popoverRef.current.contains(target)) {
+        const el = e.target as HTMLElement | null;
+        if (!el?.closest('[data-transition-diamond="true"]')) {
+          setTransitionPopover(null);
+        }
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setAddMenuOpen(false);
+        setTransitionPopover(null);
+      }
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [addMenuOpen, transitionPopover]);
 
   const timeFromClientX = (clientX: number, trackEl: HTMLElement) => {
     const rect = trackEl.getBoundingClientRect();
@@ -153,7 +211,7 @@ export function TimelinePro({
   };
 
   const startClipDrag = (
-    e: React.PointerEvent<HTMLButtonElement>,
+    e: React.PointerEvent<HTMLElement>,
     clip: TimelineClipRef,
     originStart: number
   ) => {
@@ -168,7 +226,7 @@ export function TimelinePro({
     e.currentTarget.setPointerCapture(e.pointerId);
   };
 
-  const handleClipDragMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+  const handleClipDragMove = (e: React.PointerEvent<HTMLElement>) => {
     const drag = clipDragRef.current;
     if (!drag) return;
     const dx = e.clientX - drag.startX;
@@ -182,6 +240,52 @@ export function TimelinePro({
     clipDragRef.current = null;
   };
 
+  const startClipResize = (
+    e: React.PointerEvent<HTMLDivElement>,
+    clip: TimelineClipRef,
+    edge: 'left' | 'right',
+    originStart: number,
+    originEnd: number
+  ) => {
+    e.stopPropagation();
+    onSelectClip(clip);
+    clipResizeRef.current = {
+      clip,
+      edge,
+      startX: e.clientX,
+      originStart,
+      originEnd,
+      laneWidth: trackWidthPx,
+    };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  const handleClipResizeMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const resize = clipResizeRef.current;
+    if (!resize) return;
+    e.stopPropagation();
+    const dx = e.clientX - resize.startX;
+    const dt = (dx / Math.max(1, resize.laneWidth)) * duration;
+    const minSpan = resize.clip.kind === 'scene' ? 1.0 : 0.4;
+    if (resize.edge === 'left') {
+      const nextStart = Number(
+        Math.max(0, Math.min(resize.originEnd - minSpan, resize.originStart + dt)).toFixed(2)
+      );
+      onResizeClip(resize.clip, nextStart, resize.originEnd);
+    } else {
+      const maxEnd = resize.clip.kind === 'scene' ? 65 : duration;
+      const nextEnd = Number(
+        Math.min(maxEnd, Math.max(resize.originStart + minSpan, resize.originEnd + dt)).toFixed(2)
+      );
+      onResizeClip(resize.clip, resize.originStart, nextEnd);
+    }
+  };
+
+  const endClipResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    clipResizeRef.current = null;
+  };
+
   const isSelected = (ref: TimelineClipRef) => {
     if (!selectedClip) return false;
     if (selectedClip.kind !== ref.kind || selectedClip.id !== ref.id) return false;
@@ -189,6 +293,42 @@ export function TimelinePro({
       return selectedClip.charId === ref.charId;
     }
     return true;
+  };
+
+  // Resolve selected ranged clip for quick numeric duration stepper
+  const selectedRange = (() => {
+    if (!selectedClip || selectedClip.kind === 'camera') return null;
+    if (selectedClip.kind === 'scene') {
+      const s = project.scenes.find((x) => x.id === selectedClip.id);
+      return s ? { start: s.start, end: s.end, min: 1.0, max: 65 } : null;
+    }
+    if (selectedClip.kind === 'subtitle') {
+      const s = project.subtitles.find((x) => x.id === selectedClip.id);
+      return s ? { start: s.start, end: s.end, min: 0.4, max: duration } : null;
+    }
+    if (selectedClip.kind === 'vfx') {
+      const s = (project.vfxClips || []).find((x) => x.id === selectedClip.id);
+      return s ? { start: s.start, end: s.end, min: 0.4, max: duration } : null;
+    }
+    if (selectedClip.kind === 'audio') {
+      const s = project.audioClips.find((x) => x.id === selectedClip.id);
+      return s ? { start: s.start, end: s.end, min: 0.4, max: duration } : null;
+    }
+    if (selectedClip.kind === 'action') {
+      const c = project.characters.find((x) => x.id === selectedClip.charId);
+      const a = c?.actionClips.find((x) => x.id === selectedClip.id);
+      return a ? { start: a.start, end: a.end, min: 0.4, max: duration } : null;
+    }
+    return null;
+  })();
+
+  const nudgeSelectedDuration = (delta: number) => {
+    if (!selectedClip || !selectedRange) return;
+    const span = Math.max(selectedRange.min, selectedRange.end - selectedRange.start + delta);
+    const nextEnd = Number(
+      (selectedClip.kind === 'scene' ? Math.min(65, selectedRange.start + span) : Math.min(duration, selectedRange.start + span)).toFixed(2)
+    );
+    onResizeClip(selectedClip, selectedRange.start, nextEnd);
   };
 
   const pct = (t: number) => `${Math.max(0, Math.min(100, (t / duration) * 100))}%`;
@@ -201,12 +341,151 @@ export function TimelinePro({
     ticks.push(Number(t.toFixed(1)));
   }
 
+  const activeTransitionSceneIdx = transitionPopover
+    ? project.scenes.findIndex((s) => s.id === transitionPopover.sceneId)
+    : -1;
+  const activeTransitionScene =
+    activeTransitionSceneIdx > 0 ? project.scenes[activeTransitionSceneIdx] : null;
+  const prevTransitionScene =
+    activeTransitionSceneIdx > 0 ? project.scenes[activeTransitionSceneIdx - 1] : null;
+
+  const addMenuItems = [
+    { label: 'Scène', desc: 'Nouveau plan collé', icon: Film, color: 'text-amber-400', action: onAddScene },
+    { label: 'Clé caméra', desc: 'Au curseur actuel', icon: Camera, color: 'text-violet-400', action: onAddCameraKey },
+    {
+      label: selectedChar ? `Action (${selectedChar.name})` : 'Action acteur',
+      desc: 'Animation / expression',
+      icon: User,
+      color: 'text-emerald-400',
+      action: onAddActionClip,
+    },
+    { label: 'Sous-titre', desc: 'Bulle ou texte TikTok', icon: Subtitles, color: 'text-yellow-300', action: onAddSubtitle },
+    { label: 'Effet 3D', desc: 'Confettis, pluie, fumée…', icon: Sparkles, color: 'text-fuchsia-400', action: () => onAddVfxClip?.() },
+    { label: 'Audio / Musique', desc: 'Ambiance ou voix-off', icon: Volume2, color: 'text-sky-400', action: onAddMusicPlaceholder },
+  ];
+
+  const handleOpenTransitionPopover = (e: React.MouseEvent<HTMLButtonElement>, sceneId: string) => {
+    e.stopPropagation();
+    const secRect = sectionRef.current?.getBoundingClientRect();
+    const btnRect = e.currentTarget.getBoundingClientRect();
+    const relX = secRect ? btnRect.left - secRect.left + btnRect.width / 2 : 240;
+    const clampedX = secRect ? Math.max(150, Math.min(secRect.width - 150, relX)) : relX;
+    setTransitionPopover((prev) =>
+      prev?.sceneId === sceneId ? null : { sceneId, x: clampedX }
+    );
+  };
+
   return (
     <section
-      className="flex shrink-0 flex-col border-t border-white/10 bg-[#0E1117] text-[#E6E9EF] select-none"
+      ref={sectionRef}
+      className="relative flex shrink-0 flex-col border-t border-white/10 bg-[#0E1117] text-[#E6E9EF] select-none"
       style={{ height: open ? 268 : 44 }}
       aria-label="Timeline multipiste"
     >
+      {/* Floating Seam Transition Picker Popover */}
+      {open && transitionPopover && activeTransitionScene && prevTransitionScene && (
+        <div
+          ref={popoverRef}
+          style={{ left: transitionPopover.x, transform: 'translateX(-50%)' }}
+          className="absolute bottom-[254px] z-50 w-[290px] rounded-xl border border-amber-400/35 bg-[#12161E] p-3 shadow-2xl"
+        >
+          <div className="mb-2 flex items-center justify-between gap-2 border-b border-white/10 pb-2">
+            <div className="min-w-0">
+              <div className="text-[11px] font-semibold text-amber-300 flex items-center gap-1.5">
+                <ArrowLeftRight className="h-3.5 w-3.5 shrink-0" />
+                <span>Transition entre scènes</span>
+              </div>
+              <div className="truncate text-[10px] text-white/55">
+                {prevTransitionScene.name} → {activeTransitionScene.name}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setTransitionPopover(null)}
+              className="rounded p-1 text-white/50 hover:bg-white/10 hover:text-white cursor-pointer"
+              aria-label="Fermer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 gap-1.5 mb-3">
+            {TRANSITION_OPTIONS.map((tr) => {
+              const active = activeTransitionScene.transition === tr.id;
+              return (
+                <button
+                  key={tr.id}
+                  type="button"
+                  onClick={() =>
+                    onUpdateSceneTransition(
+                      activeTransitionScene.id,
+                      tr.id,
+                      activeTransitionScene.transitionDuration || 0.45
+                    )
+                  }
+                  className={`rounded-md border px-2 py-1.5 text-left text-[11px] font-medium cursor-pointer transition-colors ${
+                    active
+                      ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                      : 'border-white/10 bg-white/[0.03] text-white/75 hover:bg-white/[0.08] hover:text-white'
+                  }`}
+                >
+                  {tr.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {activeTransitionScene.transition !== 'none' && (
+            <div className="mb-3 space-y-1">
+              <div className="flex items-center justify-between text-[10px] text-white/65">
+                <span>Durée</span>
+                <span className="font-mono tabular-nums text-amber-300">
+                  {(activeTransitionScene.transitionDuration || 0.45).toFixed(2)}s
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0.2}
+                max={1.5}
+                step={0.05}
+                value={activeTransitionScene.transitionDuration || 0.45}
+                onChange={(e) =>
+                  onUpdateSceneTransition(
+                    activeTransitionScene.id,
+                    activeTransitionScene.transition,
+                    Number(e.target.value)
+                  )
+                }
+                className="studio-slider w-full"
+              />
+            </div>
+          )}
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() =>
+                onTestTransition(
+                  activeTransitionScene.start,
+                  activeTransitionScene.transitionDuration || 0.45
+                )
+              }
+              className="flex flex-1 items-center justify-center gap-1.5 rounded-md bg-amber-500 py-1.5 text-[11px] font-semibold text-[#111318] hover:bg-amber-400 cursor-pointer"
+            >
+              <Play className="h-3 w-3 fill-current" />
+              <span>Tester</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setTransitionPopover(null)}
+              className="rounded-md border border-white/12 px-3 py-1.5 text-[11px] font-medium text-white/75 hover:bg-white/10 cursor-pointer"
+            >
+              OK
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Pro NLE Transport & Edit Toolbar */}
       <div className="flex h-[42px] shrink-0 items-center justify-between gap-2 border-b border-white/8 bg-[#12161E] px-3">
         {/* Left: Transport */}
@@ -292,8 +571,37 @@ export function TimelinePro({
           </button>
         </div>
 
-        {/* Center: Clip Editing Tools (Couper, Copier, Coller, Dupliquer, Centrer, Supprimer) */}
+        {/* Center: Clip Editing Tools + Quick Duration Stepper */}
         <div className="flex items-center gap-1 overflow-x-auto">
+          {selectedRange && (
+            <div className="mr-1 flex items-center rounded border border-amber-400/35 bg-black/35">
+              <button
+                type="button"
+                onClick={() => nudgeSelectedDuration(-0.5)}
+                title="Réduire la durée (-0.5s)"
+                aria-label="Réduire la durée"
+                className="flex h-6 w-6 items-center justify-center text-white/75 hover:bg-white/10 hover:text-white cursor-pointer"
+              >
+                <Minus className="h-3 w-3" />
+              </button>
+              <span
+                title="Durée de l'élément sélectionné"
+                className="px-1.5 font-mono tabular-nums text-[10px] font-semibold text-amber-300"
+              >
+                {(selectedRange.end - selectedRange.start).toFixed(1)}s
+              </span>
+              <button
+                type="button"
+                onClick={() => nudgeSelectedDuration(0.5)}
+                title="Allonger la durée (+0.5s)"
+                aria-label="Allonger la durée"
+                className="flex h-6 w-6 items-center justify-center text-white/75 hover:bg-white/10 hover:text-white cursor-pointer"
+              >
+                <Plus className="h-3 w-3" />
+              </button>
+            </div>
+          )}
+
           <button
             type="button"
             disabled={!selectedClip}
@@ -336,9 +644,9 @@ export function TimelinePro({
           </button>
           <button
             type="button"
-            disabled={!selectedClip}
+            disabled={!selectedClip || selectedClip.kind === 'scene'}
             onClick={onCenterClip}
-            title="Centrer le clip sur la timeline"
+            title={selectedClip?.kind === 'scene' ? 'Les scènes restent collées sans espace' : 'Centrer le clip sur la timeline'}
             className="inline-flex h-7 items-center gap-1 rounded px-2 text-[11px] font-medium text-white/80 hover:bg-white/10 disabled:opacity-30 cursor-pointer whitespace-nowrap"
           >
             <AlignCenterHorizontal className="h-3.5 w-3.5 text-emerald-400" />
@@ -394,45 +702,84 @@ export function TimelinePro({
       {/* Multi-track Scrollable Lanes */}
       {open && (
         <div className="flex flex-1 min-h-0 overflow-hidden">
-          {/* Fixed Track Headers */}
+          {/* Fixed Track Headers with ONE Single "+" Menu Button */}
           <div
-            className="flex shrink-0 flex-col border-r border-white/10 bg-[#11151D]"
+            className="relative flex shrink-0 flex-col border-r border-white/10 bg-[#11151D]"
             style={{ width: TRACK_HEADER_W }}
           >
-            <div className="h-6 shrink-0 border-b border-white/8 px-2.5 flex items-center text-[10px] font-medium text-white/40 uppercase tracking-wider">
-              Pistes
+            <div
+              ref={addMenuRef}
+              className="relative h-6 shrink-0 border-b border-white/8 px-2.5 flex items-center justify-between"
+            >
+              <span className="text-[10px] font-medium text-white/45 uppercase tracking-wider">
+                Pistes
+              </span>
+              <button
+                type="button"
+                onClick={() => setAddMenuOpen((v) => !v)}
+                title="Ajouter un élément sur la timeline"
+                aria-label="Ajouter un élément sur la timeline"
+                aria-expanded={addMenuOpen}
+                className="flex h-4.5 w-5 items-center justify-center rounded bg-amber-500 text-[#111318] hover:bg-amber-400 cursor-pointer"
+              >
+                <Plus className="h-3.5 w-3.5 stroke-[2.5]" />
+              </button>
+
+              {addMenuOpen && (
+                <div className="absolute left-2 top-full z-50 mt-1 w-52 rounded-lg border border-white/15 bg-[#12161E] p-1 shadow-2xl">
+                  <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-white/45">
+                    Ajouter à la timeline
+                  </div>
+                  {addMenuItems.map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <button
+                        key={item.label}
+                        type="button"
+                        onClick={() => {
+                          setAddMenuOpen(false);
+                          item.action();
+                        }}
+                        className="flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left hover:bg-white/10 cursor-pointer"
+                      >
+                        <Icon className={`h-3.5 w-3.5 shrink-0 ${item.color}`} />
+                        <div className="min-w-0">
+                          <div className="truncate text-[11px] font-medium text-white/90">
+                            {item.label}
+                          </div>
+                          <div className="truncate text-[9px] text-white/45">
+                            {item.desc}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
+
             {[
-              { label: 'Scènes', icon: Film, color: 'text-amber-400', onAdd: onAddScene },
-              { label: 'Caméra', icon: Camera, color: 'text-violet-400', onAdd: onAddCameraKey },
+              { label: 'Scènes', icon: Film, color: 'text-amber-400' },
+              { label: 'Caméra', icon: Camera, color: 'text-violet-400' },
               {
                 label: selectedChar ? selectedChar.name : 'Acteur',
                 icon: User,
                 color: 'text-emerald-400',
-                onAdd: onAddActionClip,
               },
-              { label: 'Sous-titres', icon: Subtitles, color: 'text-yellow-300', onAdd: onAddSubtitle },
-              { label: 'Effets 3D', icon: Sparkles, color: 'text-fuchsia-400', onAdd: () => onAddVfxClip?.() },
-              { label: 'Audio / Voix', icon: Volume2, color: 'text-sky-400', onAdd: onAddMusicPlaceholder },
+              { label: 'Sous-titres', icon: Subtitles, color: 'text-yellow-300' },
+              { label: 'Effets 3D', icon: Sparkles, color: 'text-fuchsia-400' },
+              { label: 'Audio / Voix', icon: Volume2, color: 'text-sky-400' },
             ].map((track) => {
               const Icon = track.icon;
               return (
                 <div
                   key={track.label}
-                  className="flex h-[32px] shrink-0 items-center justify-between border-b border-white/6 px-2.5 text-[11px] text-white/80"
+                  className="flex h-[32px] shrink-0 items-center border-b border-white/6 px-2.5 text-[11px] text-white/80"
                 >
                   <span className="inline-flex items-center gap-1.5 truncate">
                     <Icon className={`h-3.5 w-3.5 shrink-0 ${track.color}`} />
                     <span className="truncate font-medium">{track.label}</span>
                   </span>
-                  <button
-                    type="button"
-                    onClick={track.onAdd}
-                    title={`Ajouter sur ${track.label}`}
-                    className="rounded p-0.5 text-white/45 hover:bg-white/10 hover:text-white cursor-pointer"
-                  >
-                    <Plus className="h-3 w-3" />
-                  </button>
                 </div>
               );
             })}
@@ -465,33 +812,84 @@ export function TimelinePro({
                 ))}
               </div>
 
-              {/* Lane 1: Scenes */}
+              {/* Lane 1: Scenes (tightly packed + transition diamond buttons on every seam) */}
               <div className="relative h-[32px] border-b border-white/6">
                 {project.scenes.map((sc, idx) => {
                   const sel = isSelected({ kind: 'scene', id: sc.id });
-                  const trLabel = TRANSITION_OPTIONS.find((o) => o.id === sc.transition)?.label || '';
+                  const trMeta = TRANSITION_OPTIONS.find((o) => o.id === sc.transition);
+                  const clipRef: TimelineClipRef = { kind: 'scene', id: sc.id };
+                  const spanSec = Math.max(0, sc.end - sc.start);
                   return (
-                    <button
-                      key={sc.id}
-                      type="button"
-                      onPointerDown={(e) => startClipDrag(e, { kind: 'scene', id: sc.id }, sc.start)}
-                      onPointerMove={handleClipDragMove}
-                      onPointerUp={endClipDrag}
-                      onPointerCancel={endClipDrag}
-                      style={{ left: pct(sc.start), width: widthPct(sc.start, sc.end) }}
-                      className={`absolute top-1 bottom-1 flex items-center justify-between gap-1 overflow-hidden rounded px-2 text-left text-[10px] font-semibold cursor-grab active:cursor-grabbing ${
-                        idx % 2 === 0
-                          ? 'bg-amber-600/35 text-amber-100'
-                          : 'bg-orange-600/35 text-orange-100'
-                      } ${sel ? 'ring-2 ring-amber-400 z-10' : 'border border-amber-400/30'}`}
-                    >
-                      <span className="truncate">{sc.name}</span>
-                      {sc.transition !== 'none' && (
-                        <span className="shrink-0 rounded bg-black/40 px-1 text-[9px] text-amber-300">
-                          {trLabel}
+                    <div key={sc.id}>
+                      <div
+                        role="button"
+                        tabIndex={0}
+                        onPointerDown={(e) => startClipDrag(e, clipRef, sc.start)}
+                        onPointerMove={handleClipDragMove}
+                        onPointerUp={endClipDrag}
+                        onPointerCancel={endClipDrag}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') onSelectClip(clipRef);
+                        }}
+                        style={{ left: pct(sc.start), width: widthPct(sc.start, sc.end) }}
+                        className={`group absolute top-1 bottom-1 flex items-center justify-between gap-1 overflow-hidden rounded-[3px] px-2.5 text-left text-[10px] font-semibold cursor-grab active:cursor-grabbing ${
+                          idx % 2 === 0
+                            ? 'bg-amber-600/38 text-amber-100'
+                            : 'bg-orange-600/38 text-orange-100'
+                        } ${sel ? 'ring-2 ring-amber-400 z-10' : 'border border-amber-400/35'}`}
+                      >
+                        {/* Left Resize Handle (adjusts seam with previous scene) */}
+                        {idx > 0 && (
+                          <div
+                            title="Glisser pour ajuster la jonction"
+                            onPointerDown={(e) => startClipResize(e, clipRef, 'left', sc.start, sc.end)}
+                            onPointerMove={handleClipResizeMove}
+                            onPointerUp={endClipResize}
+                            onPointerCancel={endClipResize}
+                            className="absolute left-0 top-0 bottom-0 w-2.5 cursor-ew-resize flex items-center justify-center hover:bg-amber-400/40"
+                          >
+                            <span className="h-3.5 w-0.5 rounded bg-white/40 group-hover:bg-white/90" />
+                          </div>
+                        )}
+
+                        <span className="truncate pointer-events-none">{sc.name}</span>
+                        <span className="shrink-0 font-mono tabular-nums text-[9px] text-amber-200/80 pointer-events-none">
+                          {spanSec.toFixed(1)}s
                         </span>
+
+                        {/* Right Resize Handle (changes scene duration & keeps following scenes glued) */}
+                        <div
+                          title="Glisser pour ajuster la durée"
+                          onPointerDown={(e) => startClipResize(e, clipRef, 'right', sc.start, sc.end)}
+                          onPointerMove={handleClipResizeMove}
+                          onPointerUp={endClipResize}
+                          onPointerCancel={endClipResize}
+                          className="absolute right-0 top-0 bottom-0 w-2.5 cursor-ew-resize flex items-center justify-center hover:bg-amber-400/40"
+                        >
+                          <span className="h-3.5 w-0.5 rounded bg-white/45 group-hover:bg-white/95" />
+                        </div>
+                      </div>
+
+                      {/* Seam Transition Diamond Button between scenes[idx-1] and scenes[idx] */}
+                      {idx > 0 && (
+                        <button
+                          type="button"
+                          data-transition-diamond="true"
+                          onClick={(e) => handleOpenTransitionPopover(e, sc.id)}
+                          title={`Transition : ${trMeta?.label || 'Coupe sèche'}${
+                            sc.transition !== 'none' ? ` (${(sc.transitionDuration || 0.45).toFixed(2)}s)` : ''
+                          } — Cliquer pour modifier`}
+                          style={{ left: pct(sc.start) }}
+                          className={`absolute top-1/2 z-20 -translate-x-1/2 -translate-y-1/2 flex h-4.5 w-4.5 items-center justify-center rotate-45 rounded-[3px] border shadow cursor-pointer transition-transform hover:scale-110 ${
+                            sc.transition !== 'none'
+                              ? 'border-white/90 bg-amber-400 text-[#111318]'
+                              : 'border-white/35 bg-[#181d27] text-white/60 hover:border-amber-400 hover:text-amber-300'
+                          } ${transitionPopover?.sceneId === sc.id ? 'ring-2 ring-white scale-115' : ''}`}
+                        >
+                          <ArrowLeftRight className="h-2.5 w-2.5 -rotate-45 stroke-[2.5]" />
+                        </button>
                       )}
-                    </button>
+                    </div>
                   );
                 })}
               </div>
@@ -530,25 +928,43 @@ export function TimelinePro({
               {/* Lane 3: Selected Character Action Clips */}
               <div className="relative h-[32px] border-b border-white/6">
                 {selectedChar?.actionClips.map((clip) => {
-                  const sel = isSelected({ kind: 'action', charId: selectedChar.id, id: clip.id });
+                  const clipRef: TimelineClipRef = { kind: 'action', charId: selectedChar.id, id: clip.id };
+                  const sel = isSelected(clipRef);
                   const animLabel = ANIMATION_OPTIONS.find((a) => a.id === clip.animation)?.label || clip.animation;
                   return (
-                    <button
+                    <div
                       key={clip.id}
-                      type="button"
-                      onPointerDown={(e) =>
-                        startClipDrag(e, { kind: 'action', charId: selectedChar.id, id: clip.id }, clip.start)
-                      }
+                      role="button"
+                      tabIndex={0}
+                      onPointerDown={(e) => startClipDrag(e, clipRef, clip.start)}
                       onPointerMove={handleClipDragMove}
                       onPointerUp={endClipDrag}
                       onPointerCancel={endClipDrag}
                       style={{ left: pct(clip.start), width: widthPct(clip.start, clip.end) }}
-                      className={`absolute top-1 bottom-1 flex items-center overflow-hidden rounded px-2 text-[10px] font-semibold bg-emerald-600/35 text-emerald-100 cursor-grab active:cursor-grabbing ${
+                      className={`group absolute top-1 bottom-1 flex items-center overflow-hidden rounded px-2.5 text-[10px] font-semibold bg-emerald-600/35 text-emerald-100 cursor-grab active:cursor-grabbing ${
                         sel ? 'ring-2 ring-emerald-300 z-10' : 'border border-emerald-400/35'
                       }`}
                     >
-                      <span className="truncate">{animLabel}</span>
-                    </button>
+                      <div
+                        onPointerDown={(e) => startClipResize(e, clipRef, 'left', clip.start, clip.end)}
+                        onPointerMove={handleClipResizeMove}
+                        onPointerUp={endClipResize}
+                        onPointerCancel={endClipResize}
+                        className="absolute left-0 top-0 bottom-0 w-2 cursor-ew-resize flex items-center justify-center hover:bg-emerald-300/40"
+                      >
+                        <span className="h-3 w-0.5 rounded bg-white/30 group-hover:bg-white/90" />
+                      </div>
+                      <span className="truncate pointer-events-none">{animLabel}</span>
+                      <div
+                        onPointerDown={(e) => startClipResize(e, clipRef, 'right', clip.start, clip.end)}
+                        onPointerMove={handleClipResizeMove}
+                        onPointerUp={endClipResize}
+                        onPointerCancel={endClipResize}
+                        className="absolute right-0 top-0 bottom-0 w-2 cursor-ew-resize flex items-center justify-center hover:bg-emerald-300/40"
+                      >
+                        <span className="h-3 w-0.5 rounded bg-white/30 group-hover:bg-white/90" />
+                      </div>
+                    </div>
                   );
                 })}
               </div>
@@ -556,22 +972,42 @@ export function TimelinePro({
               {/* Lane 4: Subtitles */}
               <div className="relative h-[32px] border-b border-white/6">
                 {project.subtitles.map((sub) => {
-                  const sel = isSelected({ kind: 'subtitle', id: sub.id });
+                  const clipRef: TimelineClipRef = { kind: 'subtitle', id: sub.id };
+                  const sel = isSelected(clipRef);
                   return (
-                    <button
+                    <div
                       key={sub.id}
-                      type="button"
-                      onPointerDown={(e) => startClipDrag(e, { kind: 'subtitle', id: sub.id }, sub.start)}
+                      role="button"
+                      tabIndex={0}
+                      onPointerDown={(e) => startClipDrag(e, clipRef, sub.start)}
                       onPointerMove={handleClipDragMove}
                       onPointerUp={endClipDrag}
                       onPointerCancel={endClipDrag}
                       style={{ left: pct(sub.start), width: widthPct(sub.start, sub.end) }}
-                      className={`absolute top-1 bottom-1 flex items-center overflow-hidden rounded px-2 text-[10px] font-medium bg-yellow-500/25 text-yellow-100 cursor-grab active:cursor-grabbing ${
+                      className={`group absolute top-1 bottom-1 flex items-center overflow-hidden rounded px-2.5 text-[10px] font-medium bg-yellow-500/25 text-yellow-100 cursor-grab active:cursor-grabbing ${
                         sel ? 'ring-2 ring-yellow-300 z-10' : 'border border-yellow-400/30'
                       }`}
                     >
-                      <span className="truncate">{sub.text}</span>
-                    </button>
+                      <div
+                        onPointerDown={(e) => startClipResize(e, clipRef, 'left', sub.start, sub.end)}
+                        onPointerMove={handleClipResizeMove}
+                        onPointerUp={endClipResize}
+                        onPointerCancel={endClipResize}
+                        className="absolute left-0 top-0 bottom-0 w-2 cursor-ew-resize flex items-center justify-center hover:bg-yellow-300/40"
+                      >
+                        <span className="h-3 w-0.5 rounded bg-white/30 group-hover:bg-white/90" />
+                      </div>
+                      <span className="truncate pointer-events-none">{sub.text}</span>
+                      <div
+                        onPointerDown={(e) => startClipResize(e, clipRef, 'right', sub.start, sub.end)}
+                        onPointerMove={handleClipResizeMove}
+                        onPointerUp={endClipResize}
+                        onPointerCancel={endClipResize}
+                        className="absolute right-0 top-0 bottom-0 w-2 cursor-ew-resize flex items-center justify-center hover:bg-yellow-300/40"
+                      >
+                        <span className="h-3 w-0.5 rounded bg-white/30 group-hover:bg-white/90" />
+                      </div>
+                    </div>
                   );
                 })}
               </div>
@@ -579,22 +1015,42 @@ export function TimelinePro({
               {/* Lane 5: 3D VFX Clips */}
               <div className="relative h-[32px] border-b border-white/6">
                 {(project.vfxClips || []).map((vfx) => {
-                  const sel = isSelected({ kind: 'vfx', id: vfx.id });
+                  const clipRef: TimelineClipRef = { kind: 'vfx', id: vfx.id };
+                  const sel = isSelected(clipRef);
                   return (
-                    <button
+                    <div
                       key={vfx.id}
-                      type="button"
-                      onPointerDown={(e) => startClipDrag(e, { kind: 'vfx', id: vfx.id }, vfx.start)}
+                      role="button"
+                      tabIndex={0}
+                      onPointerDown={(e) => startClipDrag(e, clipRef, vfx.start)}
                       onPointerMove={handleClipDragMove}
                       onPointerUp={endClipDrag}
                       onPointerCancel={endClipDrag}
                       style={{ left: pct(vfx.start), width: widthPct(vfx.start, vfx.end) }}
-                      className={`absolute top-1 bottom-1 flex items-center overflow-hidden rounded border border-fuchsia-400/40 bg-fuchsia-600/35 px-2 text-[10px] font-medium text-fuchsia-100 cursor-grab active:cursor-grabbing ${
+                      className={`group absolute top-1 bottom-1 flex items-center overflow-hidden rounded border border-fuchsia-400/40 bg-fuchsia-600/35 px-2.5 text-[10px] font-medium text-fuchsia-100 cursor-grab active:cursor-grabbing ${
                         sel ? 'ring-2 ring-fuchsia-300 z-10' : ''
                       }`}
                     >
-                      <span className="truncate">{vfx.name}</span>
-                    </button>
+                      <div
+                        onPointerDown={(e) => startClipResize(e, clipRef, 'left', vfx.start, vfx.end)}
+                        onPointerMove={handleClipResizeMove}
+                        onPointerUp={endClipResize}
+                        onPointerCancel={endClipResize}
+                        className="absolute left-0 top-0 bottom-0 w-2 cursor-ew-resize flex items-center justify-center hover:bg-fuchsia-300/40"
+                      >
+                        <span className="h-3 w-0.5 rounded bg-white/30 group-hover:bg-white/90" />
+                      </div>
+                      <span className="truncate pointer-events-none">{vfx.name}</span>
+                      <div
+                        onPointerDown={(e) => startClipResize(e, clipRef, 'right', vfx.start, vfx.end)}
+                        onPointerMove={handleClipResizeMove}
+                        onPointerUp={endClipResize}
+                        onPointerCancel={endClipResize}
+                        className="absolute right-0 top-0 bottom-0 w-2 cursor-ew-resize flex items-center justify-center hover:bg-fuchsia-300/40"
+                      >
+                        <span className="h-3 w-0.5 rounded bg-white/30 group-hover:bg-white/90" />
+                      </div>
+                    </div>
                   );
                 })}
               </div>
@@ -602,7 +1058,8 @@ export function TimelinePro({
               {/* Lane 6: Audio / Music / Voiceover / SFX + LIVE recording bar */}
               <div className="relative h-[32px] border-b border-white/6">
                 {project.audioClips.map((aud) => {
-                  const sel = isSelected({ kind: 'audio', id: aud.id });
+                  const clipRef: TimelineClipRef = { kind: 'audio', id: aud.id };
+                  const sel = isSelected(clipRef);
                   const bg =
                     aud.kind === 'voiceover'
                       ? 'bg-teal-600/40 text-teal-100 border-teal-400/40'
@@ -610,20 +1067,39 @@ export function TimelinePro({
                       ? 'bg-rose-600/40 text-rose-100 border-rose-400/40'
                       : 'bg-sky-600/35 text-sky-100 border-sky-400/35';
                   return (
-                    <button
+                    <div
                       key={aud.id}
-                      type="button"
-                      onPointerDown={(e) => startClipDrag(e, { kind: 'audio', id: aud.id }, aud.start)}
+                      role="button"
+                      tabIndex={0}
+                      onPointerDown={(e) => startClipDrag(e, clipRef, aud.start)}
                       onPointerMove={handleClipDragMove}
                       onPointerUp={endClipDrag}
                       onPointerCancel={endClipDrag}
                       style={{ left: pct(aud.start), width: widthPct(aud.start, aud.end) }}
-                      className={`absolute top-1 bottom-1 flex items-center gap-1.5 overflow-hidden rounded border px-2 text-[10px] font-medium cursor-grab active:cursor-grabbing ${bg} ${
+                      className={`group absolute top-1 bottom-1 flex items-center gap-1.5 overflow-hidden rounded border px-2.5 text-[10px] font-medium cursor-grab active:cursor-grabbing ${bg} ${
                         sel ? 'ring-2 ring-sky-300 z-10' : ''
                       }`}
                     >
-                      <span className="truncate">{aud.name}</span>
-                    </button>
+                      <div
+                        onPointerDown={(e) => startClipResize(e, clipRef, 'left', aud.start, aud.end)}
+                        onPointerMove={handleClipResizeMove}
+                        onPointerUp={endClipResize}
+                        onPointerCancel={endClipResize}
+                        className="absolute left-0 top-0 bottom-0 w-2 cursor-ew-resize flex items-center justify-center hover:bg-sky-300/40"
+                      >
+                        <span className="h-3 w-0.5 rounded bg-white/30 group-hover:bg-white/90" />
+                      </div>
+                      <span className="truncate pointer-events-none">{aud.name}</span>
+                      <div
+                        onPointerDown={(e) => startClipResize(e, clipRef, 'right', aud.start, aud.end)}
+                        onPointerMove={handleClipResizeMove}
+                        onPointerUp={endClipResize}
+                        onPointerCancel={endClipResize}
+                        className="absolute right-0 top-0 bottom-0 w-2 cursor-ew-resize flex items-center justify-center hover:bg-sky-300/40"
+                      >
+                        <span className="h-3 w-0.5 rounded bg-white/30 group-hover:bg-white/90" />
+                      </div>
+                    </div>
                   );
                 })}
 
@@ -646,14 +1122,14 @@ export function TimelinePro({
               {/* Playhead Needle (turns red & follows voiceover recording!) */}
               {voiceRecording && voiceRecording.phase === 'recording' ? (
                 <div
-                  className="pointer-events-none absolute top-0 bottom-0 z-20 w-[2.5px] bg-rose-500"
+                  className="pointer-events-none absolute top-0 bottom-0 z-30 w-[2.5px] bg-rose-500"
                   style={{ left: pct(Math.min(duration, voiceRecording.startTime + voiceRecording.elapsed)) }}
                 >
                   <div className="absolute -top-0.5 -left-[5px] h-2.5 w-3 rounded-b-sm bg-rose-500" />
                 </div>
               ) : (
                 <div
-                  className="pointer-events-none absolute top-0 bottom-0 z-20 w-[2px] bg-amber-400"
+                  className="pointer-events-none absolute top-0 bottom-0 z-30 w-[2px] bg-amber-400"
                   style={{ left: pct(currentTime) }}
                 >
                   <div className="absolute -top-0.5 -left-[5px] h-2.5 w-3 rounded-b-sm bg-amber-400" />

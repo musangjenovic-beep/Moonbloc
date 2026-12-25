@@ -1139,12 +1139,30 @@ export class StudioEngine {
       if (trState.type === 'fade') {
         ctx.fillStyle = `rgba(0,0,0,${trState.amount})`;
         ctx.fillRect(0, 0, cw, ch);
+      } else if (trState.type === 'white_fade') {
+        ctx.fillStyle = `rgba(255,255,255,${trState.amount})`;
+        ctx.fillRect(0, 0, cw, ch);
       } else if (trState.type === 'flash') {
-        ctx.fillStyle = `rgba(255,255,255,${trState.amount * 0.9})`;
+        ctx.fillStyle = `rgba(255,255,255,${trState.amount * 0.92})`;
+        ctx.fillRect(0, 0, cw, ch);
+      } else if (trState.type === 'zoom') {
+        const grad = ctx.createRadialGradient(cw / 2, ch / 2, cw * 0.08, cw / 2, ch / 2, Math.max(cw, ch) * 0.7);
+        grad.addColorStop(0, `rgba(255,255,255,${trState.amount * 0.25})`);
+        grad.addColorStop(1, `rgba(0,0,0,${trState.amount * 0.85})`);
+        ctx.fillStyle = grad;
         ctx.fillRect(0, 0, cw, ch);
       } else if (trState.type === 'slide') {
-        ctx.fillStyle = `rgba(11,13,17,${trState.amount * 0.85})`;
+        ctx.fillStyle = `rgba(11,13,17,${trState.amount * 0.9})`;
         ctx.fillRect(0, 0, cw * trState.amount, ch);
+      } else if (trState.type === 'slide_up') {
+        const h = ch * trState.amount;
+        ctx.fillStyle = `rgba(11,13,17,${trState.amount * 0.9})`;
+        ctx.fillRect(0, ch - h, cw, h);
+      } else if (trState.type === 'wipe') {
+        const half = (cw / 2) * trState.amount;
+        ctx.fillStyle = `rgba(11,13,17,0.96)`;
+        ctx.fillRect(0, 0, half, ch);
+        ctx.fillRect(cw - half, 0, half, ch);
       }
     }
 

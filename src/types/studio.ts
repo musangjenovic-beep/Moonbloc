@@ -270,7 +270,15 @@ export interface VfxClip {
 
 export type LightingMood = 'sun' | 'golden' | 'sunset' | 'night';
 export type WeatherMode = 'clear' | 'rain' | 'wind';
-export type TransitionType = 'none' | 'fade' | 'zoom' | 'flash' | 'slide';
+export type TransitionType =
+  | 'none'
+  | 'fade'
+  | 'white_fade'
+  | 'zoom'
+  | 'flash'
+  | 'slide'
+  | 'slide_up'
+  | 'wipe';
 export type SubtitleStyle = 'tiktok-yellow' | 'white-pop' | 'cyan-glow' | 'banner';
 export type AspectFormat = '9:16' | '16:9';
 export type VideoFilterPreset = 'none' | 'cinema' | 'warm' | 'cool' | 'retro' | 'bw' | 'vivid';

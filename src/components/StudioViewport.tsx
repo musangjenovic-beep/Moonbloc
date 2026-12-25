@@ -172,23 +172,51 @@ export function StudioViewport({
         />
       )}
 
-      {/* Scene transition visual overlays matching exported canvas */}
+      {/* Scene transition visual overlays */}
       {!modelingMode && transitionOverlay.type === 'fade' && transitionOverlay.amount > 0.01 && (
         <div
           className="pointer-events-none absolute inset-0 z-30 bg-black"
           style={{ opacity: Math.min(1, transitionOverlay.amount) }}
         />
       )}
+      {!modelingMode && transitionOverlay.type === 'white_fade' && transitionOverlay.amount > 0.01 && (
+        <div
+          className="pointer-events-none absolute inset-0 z-30 bg-white"
+          style={{ opacity: Math.min(1, transitionOverlay.amount) }}
+        />
+      )}
       {!modelingMode && transitionOverlay.type === 'flash' && transitionOverlay.amount > 0.01 && (
         <div
           className="pointer-events-none absolute inset-0 z-30 bg-white"
-          style={{ opacity: Math.min(0.95, transitionOverlay.amount) }}
+          style={{ opacity: Math.min(0.95, transitionOverlay.amount * 1.15) }}
+        />
+      )}
+      {!modelingMode && transitionOverlay.type === 'zoom' && transitionOverlay.amount > 0.01 && (
+        <div
+          className="pointer-events-none absolute inset-0 z-30"
+          style={{
+            background: `radial-gradient(circle, rgba(255,255,255,${(transitionOverlay.amount * 0.25).toFixed(2)}) 0%, rgba(11,13,17,${Math.min(0.85, transitionOverlay.amount * 0.9).toFixed(2)}) 100%)`,
+          }}
         />
       )}
       {!modelingMode && transitionOverlay.type === 'slide' && transitionOverlay.amount > 0.01 && (
         <div
           className="pointer-events-none absolute inset-y-0 left-0 z-30 bg-[#0B0D11]"
           style={{ width: `${Math.min(100, transitionOverlay.amount * 100)}%` }}
+        />
+      )}
+      {!modelingMode && transitionOverlay.type === 'slide_up' && transitionOverlay.amount > 0.01 && (
+        <div
+          className="pointer-events-none absolute inset-x-0 bottom-0 z-30 bg-[#0B0D11]"
+          style={{ height: `${Math.min(100, transitionOverlay.amount * 100)}%` }}
+        />
+      )}
+      {!modelingMode && transitionOverlay.type === 'wipe' && transitionOverlay.amount > 0.01 && (
+        <div
+          className="pointer-events-none absolute inset-0 z-30 bg-[#0B0D11]"
+          style={{
+            clipPath: `inset(0 ${Math.max(0, (1 - transitionOverlay.amount) * 100)}% 0 0)`,
+          }}
         />
       )}
 

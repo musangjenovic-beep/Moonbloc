@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
   BookmarkPlus,
   Box,
   Camera,
@@ -15,6 +17,7 @@ import {
   MessageSquare,
   MessageSquareOff,
   Mic,
+  Minus,
   Move,
   Orbit,
   Palette,
@@ -108,6 +111,7 @@ import type {
   SubtitleItem,
   TimelineClipRef,
   TransitionOverlayState,
+  TransitionType,
   VfxClip,
   VfxType,
   VoiceRecordingState,
@@ -144,13 +148,45 @@ function getSceneCharState(scene: SceneItem | undefined, ch: CharacterConfig): S
   return buildCharacterState(ch, !scene?.characterStates);
 }
 
+/**
+ * Packs scenes tightly end-to-end starting at 0s so there is NEVER a gap or overlap.
+ * Total video duration adjusts cleanly to match the last scene's end (min 4s, max MAX_VIDEO_DURATION).
+ */
+function packScenesTight(scenes: SceneItem[]): { scenes: SceneItem[]; duration: number } {
+  if (!scenes || scenes.length === 0) {
+    return { scenes: [], duration: 4 };
+  }
+  let cursor = 0;
+  const packed = scenes.map((s) => {
+    const rawSpan = Number(s.end) - Number(s.start);
+    const span = Math.max(1.0, Number.isFinite(rawSpan) && rawSpan > 0 ? rawSpan : 4.0);
+    const start = Number(cursor.toFixed(2));
+    const end = Number(Math.min(MAX_VIDEO_DURATION, cursor + span).toFixed(2));
+    const finalEnd = Math.max(start + 0.5, end);
+    cursor = finalEnd;
+    return {
+      ...s,
+      start,
+      end: Number(finalEnd.toFixed(2)),
+    };
+  });
+  return {
+    scenes: packed,
+    duration: Number(Math.max(4, Math.min(MAX_VIDEO_DURATION, cursor)).toFixed(2)),
+  };
+}
+
 function hydrateProject(raw: Partial<StudioProject> | null | undefined): StudioProject {
   const base = JSON.parse(JSON.stringify(DEFAULT_PROJECT)) as StudioProject;
   if (!raw || typeof raw !== 'object') {
-    base.scenes = base.scenes.map((s) => ({
-      ...s,
-      characterStates: buildDefaultCharacterStates(base.characters),
-    }));
+    const packed = packScenesTight(
+      base.scenes.map((s) => ({
+        ...s,
+        characterStates: buildDefaultCharacterStates(base.characters),
+      }))
+    );
+    base.scenes = packed.scenes;
+    base.duration = Math.max(base.duration, packed.duration);
     return base;
   }
   const now = Date.now();
@@ -214,6 +250,7 @@ function hydrateProject(raw: Partial<StudioProject> | null | undefined): StudioP
   const audioClips: AudioClip[] = Array.isArray(raw.audioClips)
     ? raw.audioClips
     : base.audioClips;
+  const packedScenes = packScenesTight([...scenes].sort((a, b) => a.start - b.start));
 
   return {
     ...base,
@@ -222,7 +259,7 @@ function hydrateProject(raw: Partial<StudioProject> | null | undefined): StudioP
     title: raw.title || base.title,
     createdAt: raw.createdAt || now,
     updatedAt: raw.updatedAt || now,
-    duration,
+    duration: packedScenes.duration,
     bubblesEnabled: raw.bubblesEnabled ?? true,
     subtitlesEnabled: raw.subtitlesEnabled ?? true,
     subtitleScale: raw.subtitleScale ?? 1.0,
@@ -233,7 +270,7 @@ function hydrateProject(raw: Partial<StudioProject> | null | undefined): StudioP
     saturation: raw.saturation ?? 1.0,
     vignette: raw.vignette ?? 0,
     exportQuality: raw.exportQuality ?? '720p',
-    scenes,
+    scenes: packedScenes.scenes,
     sceneObjects: Array.isArray(raw.sceneObjects) ? raw.sceneObjects : [],
     characters,
     audioClips,
@@ -290,6 +327,7 @@ export default function App() {
   const [selectedClip, setSelectedClip] = useState<TimelineClipRef | null>(null);
   const currentTimeRef = useRef(0);
   currentTimeRef.current = currentTime;
+  const transitionPreviewTimerRef = useRef<number | null>(null);
   const [clipboard, setClipboard] = useState<ClipboardClip | null>(null);
   const [mobileDrawer, setMobileDrawer] = useState<'none' | 'left' | 'right'>('none');
   const [voiceRecording, setVoiceRecording] = useState<VoiceRecordingState>({
@@ -996,10 +1034,8 @@ export default function App() {
     window.speechSynthesis.speak(utter);
   };
 
-  // Timeline CRUD & Clip Tools (Split, Copy, Paste, Duplicate, Center, Delete, Move)
+  // Timeline CRUD & Clip Tools (Split, Copy, Paste, Duplicate, Center, Delete, Move, Resize)
   const addSceneAtPlayhead = () => {
-    const start = Number(Math.min(project.duration - 1, currentTime).toFixed(2));
-    const newDur = Math.max(project.duration, start + 4);
     const clonedStates: Record<string, SceneCharacterState> = {};
     for (const c of project.characters) {
       clonedStates[c.id] = { ...getSceneCharState(activeScene, c) };
@@ -1007,8 +1043,8 @@ export default function App() {
     const sc: SceneItem = {
       id: `scene-${Date.now()}`,
       name: `Scène ${project.scenes.length + 1}`,
-      start,
-      end: Number(Math.min(newDur, start + 4).toFixed(2)),
+      start: 0,
+      end: 4,
       scenePreset: activeScene?.scenePreset ?? project.scenePreset,
       lighting: activeScene?.lighting ?? project.lighting,
       weather: activeScene?.weather ?? project.weather,
@@ -1020,13 +1056,22 @@ export default function App() {
       crowdEnabled: activeScene?.crowdEnabled ?? project.crowdEnabled,
       characterStates: clonedStates,
     };
-    commitProject((prev) => ({
-      ...prev,
-      duration: newDur,
-      scenes: [...prev.scenes, sc].sort((a, b) => a.start - b.start),
-    }));
+    commitProject((prev) => {
+      const activeIdx = prev.scenes.findIndex(
+        (s) => currentTime >= s.start && currentTime < s.end
+      );
+      const insertAt = activeIdx >= 0 ? activeIdx + 1 : prev.scenes.length;
+      const list = [...prev.scenes];
+      list.splice(insertAt, 0, sc);
+      const packed = packScenesTight(list);
+      return {
+        ...prev,
+        duration: packed.duration,
+        scenes: packed.scenes,
+      };
+    });
     setSelectedClip({ kind: 'scene', id: sc.id });
-    notify('Nouvelle scène indépendante ajoutée.');
+    notify('Nouvelle scène collée à la suite.');
   };
 
   const addCameraKeyframeAtPlayhead = () => {
@@ -1116,12 +1161,16 @@ export default function App() {
       commitProject((prev) => {
         const target = prev.scenes.find((s) => s.id === selectedClip.id);
         if (!target) return prev;
-        const cut = t > target.start + 0.3 && t < target.end - 0.3 ? t : Number(((target.start + target.end) / 2).toFixed(2));
+        const cut = t > target.start + 0.5 && t < target.end - 0.5 ? t : Number(((target.start + target.end) / 2).toFixed(2));
         const left: SceneItem = { ...target, end: cut };
         const right: SceneItem = { ...target, id: `scene-${Date.now()}`, name: `${target.name} B`, start: cut };
+        const packed = packScenesTight(
+          prev.scenes.flatMap((s) => (s.id === target.id ? [left, right] : [s]))
+        );
         return {
           ...prev,
-          scenes: prev.scenes.flatMap((s) => (s.id === target.id ? [left, right] : [s])),
+          duration: packed.duration,
+          scenes: packed.scenes,
         };
       });
       notify('Scène coupée en deux.');
@@ -1207,9 +1256,15 @@ export default function App() {
     const t = Number(Math.max(0, Math.min(projectRef.current.duration - 0.5, currentTime)).toFixed(2));
     if (clipboard.kind === 'scene') {
       const base = clipboard.payload as SceneItem;
-      const span = Math.max(0.8, base.end - base.start);
-      const next: SceneItem = { ...base, id: `scene-${Date.now()}`, start: t, end: Number(Math.min(projectRef.current.duration, t + span).toFixed(2)) };
-      commitProject((prev) => ({ ...prev, scenes: [...prev.scenes, next].sort((a, b) => a.start - b.start) }));
+      const span = Math.max(1.0, base.end - base.start);
+      const next: SceneItem = { ...base, id: `scene-${Date.now()}`, name: `${base.name} (collée)`, start: 0, end: span };
+      commitProject((prev) => {
+        const activeIdx = prev.scenes.findIndex((s) => t >= s.start && t < s.end);
+        const list = [...prev.scenes];
+        list.splice(activeIdx >= 0 ? activeIdx + 1 : list.length, 0, next);
+        const packed = packScenesTight(list);
+        return { ...prev, duration: packed.duration, scenes: packed.scenes };
+      });
       setSelectedClip({ kind: 'scene', id: next.id });
     } else if (clipboard.kind === 'subtitle') {
       const base = clipboard.payload as SubtitleItem;
@@ -1272,11 +1327,15 @@ export default function App() {
     } else if (selectedClip.kind === 'scene') {
       const item = p.scenes.find((s) => s.id === selectedClip.id);
       if (!item) return;
-      const span = Math.max(1, item.end - item.start);
-      const start = Number(item.end.toFixed(2));
-      const newDur = Math.max(p.duration, start + span);
-      const next: SceneItem = { ...item, id: `scene-${Date.now()}`, name: `${item.name} (copie)`, start, end: Number((start + span).toFixed(2)) };
-      commitProject((prev) => ({ ...prev, duration: newDur, scenes: [...prev.scenes, next].sort((a, b) => a.start - b.start) }));
+      const span = Math.max(1.0, item.end - item.start);
+      const next: SceneItem = { ...item, id: `scene-${Date.now()}`, name: `${item.name} (copie)`, start: 0, end: span };
+      commitProject((prev) => {
+        const idx = prev.scenes.findIndex((s) => s.id === item.id);
+        const list = [...prev.scenes];
+        list.splice(idx >= 0 ? idx + 1 : list.length, 0, next);
+        const packed = packScenesTight(list);
+        return { ...prev, duration: packed.duration, scenes: packed.scenes };
+      });
       setSelectedClip({ kind: 'scene', id: next.id });
     }
     notify('Clip dupliqué.');
@@ -1363,7 +1422,8 @@ export default function App() {
     commitProject((prev) => {
       if (selectedClip.kind === 'scene') {
         if (prev.scenes.length <= 1) return prev;
-        return { ...prev, scenes: prev.scenes.filter((s) => s.id !== selectedClip.id) };
+        const packed = packScenesTight(prev.scenes.filter((s) => s.id !== selectedClip.id));
+        return { ...prev, duration: packed.duration, scenes: packed.scenes };
       }
       if (selectedClip.kind === 'subtitle') {
         return { ...prev, subtitles: prev.subtitles.filter((s) => s.id !== selectedClip.id) };
@@ -1393,15 +1453,23 @@ export default function App() {
     setProject((prev) => {
       const dur = prev.duration;
       if (clip.kind === 'scene') {
-        return {
-          ...prev,
-          scenes: prev.scenes.map((s) => {
-            if (s.id !== clip.id) return s;
-            const span = Math.max(0.5, s.end - s.start);
-            const start = Math.max(0, Math.min(dur - 0.5, newStart));
-            return { ...s, start, end: Number(Math.min(dur, start + span).toFixed(2)) };
-          }),
-        };
+        // Reorder dragged scene smoothly among neighbors and re-pack tightly with zero gaps
+        const list = [...prev.scenes];
+        const idx = list.findIndex((s) => s.id === clip.id);
+        if (idx === -1) return prev;
+        const moving = list[idx];
+        const span = Math.max(1.0, moving.end - moving.start);
+        const dragCenter = newStart + span / 2;
+        const others = list.filter((s) => s.id !== clip.id);
+        let insertIdx = 0;
+        for (let i = 0; i < others.length; i++) {
+          const mid = (others[i].start + others[i].end) / 2;
+          if (dragCenter > mid) insertIdx = i + 1;
+        }
+        if (insertIdx === idx) return prev;
+        others.splice(insertIdx, 0, moving);
+        const packed = packScenesTight(others);
+        return { ...prev, duration: packed.duration, scenes: packed.scenes };
       }
       if (clip.kind === 'subtitle') {
         return {
@@ -1461,6 +1529,148 @@ export default function App() {
         ),
       };
     });
+  }, []);
+
+  const handleResizeClip = useCallback((clip: TimelineClipRef, newStart: number, newEnd: number) => {
+    setProject((prev) => {
+      const dur = prev.duration;
+      if (clip.kind === 'scene') {
+        const list = prev.scenes.map((s) => ({ ...s }));
+        const idx = list.findIndex((s) => s.id === clip.id);
+        if (idx === -1) return prev;
+        const curr = list[idx];
+        // Left-edge drag on scene[i > 0]: slide the seam between scene[i-1] and scene[i]
+        if (Math.abs(newStart - curr.start) > 0.01 && idx > 0) {
+          const prevScene = list[idx - 1];
+          const clampedSeam = Number(
+            Math.max(prevScene.start + 1.0, Math.min(curr.end - 1.0, newStart)).toFixed(2)
+          );
+          prevScene.end = clampedSeam;
+          curr.start = clampedSeam;
+          const packed = packScenesTight(list);
+          return { ...prev, duration: packed.duration, scenes: packed.scenes };
+        }
+        // Right-edge drag: resize scene duration & keep all subsequent scenes glued tightly
+        const nextSpan = Math.max(1.0, Number((newEnd - curr.start).toFixed(2)));
+        curr.end = Number((curr.start + nextSpan).toFixed(2));
+        const packed = packScenesTight(list);
+        return { ...prev, duration: packed.duration, scenes: packed.scenes };
+      }
+      if (clip.kind === 'subtitle') {
+        return {
+          ...prev,
+          subtitles: prev.subtitles.map((s) =>
+            s.id === clip.id
+              ? {
+                  ...s,
+                  start: Number(Math.max(0, Math.min(dur - 0.4, newStart)).toFixed(2)),
+                  end: Number(Math.min(dur, Math.max(newStart + 0.4, newEnd)).toFixed(2)),
+                }
+              : s
+          ),
+        };
+      }
+      if (clip.kind === 'audio') {
+        return {
+          ...prev,
+          audioClips: prev.audioClips.map((a) =>
+            a.id === clip.id
+              ? {
+                  ...a,
+                  start: Number(Math.max(0, Math.min(dur - 0.4, newStart)).toFixed(2)),
+                  end: Number(Math.min(dur, Math.max(newStart + 0.4, newEnd)).toFixed(2)),
+                }
+              : a
+          ),
+        };
+      }
+      if (clip.kind === 'vfx') {
+        return {
+          ...prev,
+          vfxClips: (prev.vfxClips || []).map((v) =>
+            v.id === clip.id
+              ? {
+                  ...v,
+                  start: Number(Math.max(0, Math.min(dur - 0.4, newStart)).toFixed(2)),
+                  end: Number(Math.min(dur, Math.max(newStart + 0.4, newEnd)).toFixed(2)),
+                }
+              : v
+          ),
+        };
+      }
+      if (clip.kind === 'action') {
+        return {
+          ...prev,
+          characters: prev.characters.map((c) =>
+            c.id === clip.charId
+              ? {
+                  ...c,
+                  actionClips: c.actionClips.map((a) =>
+                    a.id === clip.id
+                      ? {
+                          ...a,
+                          start: Number(Math.max(0, Math.min(dur - 0.4, newStart)).toFixed(2)),
+                          end: Number(Math.min(dur, Math.max(newStart + 0.4, newEnd)).toFixed(2)),
+                        }
+                      : a
+                  ),
+                }
+              : c
+          ),
+        };
+      }
+      return prev;
+    });
+  }, []);
+
+  const handleUpdateSceneTransition = useCallback(
+    (sceneId: string, transition: TransitionType, transitionDuration: number) => {
+      commitProject((prev) => ({
+        ...prev,
+        scenes: prev.scenes.map((s) =>
+          s.id === sceneId
+            ? {
+                ...s,
+                transition,
+                transitionDuration: Number(Math.max(0.2, Math.min(1.5, transitionDuration)).toFixed(2)),
+              }
+            : s
+        ),
+      }), false);
+    },
+    [commitProject]
+  );
+
+  const handleReorderScene = useCallback(
+    (sceneId: string, dir: -1 | 1) => {
+      commitProject((prev) => {
+        const list = [...prev.scenes];
+        const idx = list.findIndex((s) => s.id === sceneId);
+        const targetIdx = idx + dir;
+        if (idx === -1 || targetIdx < 0 || targetIdx >= list.length) return prev;
+        const [item] = list.splice(idx, 1);
+        list.splice(targetIdx, 0, item);
+        const packed = packScenesTight(list);
+        return { ...prev, duration: packed.duration, scenes: packed.scenes };
+      });
+    },
+    [commitProject]
+  );
+
+  const handleTestTransition = useCallback((sceneStartTime: number, transitionDuration: number) => {
+    if (transitionPreviewTimerRef.current !== null) {
+      window.clearTimeout(transitionPreviewTimerRef.current);
+      transitionPreviewTimerRef.current = null;
+    }
+    const leadIn = 0.55;
+    const seekTime = Math.max(0, Number((sceneStartTime - leadIn).toFixed(2)));
+    engineRef.current?.seek(seekTime);
+    engineRef.current?.setPlaying(true);
+    const playMs = Math.round((leadIn + Math.max(0.45, transitionDuration) + 0.55) * 1000);
+    transitionPreviewTimerRef.current = window.setTimeout(() => {
+      engineRef.current?.setPlaying(false);
+      transitionPreviewTimerRef.current = null;
+    }, playMs);
   }, []);
 
   // Keyboard shortcuts
@@ -2737,41 +2947,107 @@ export default function App() {
                   className="w-full rounded border border-white/12 bg-black/35 px-2 py-1.5 text-white"
                 />
               </div>
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="mb-1 block text-[10px] text-white/55">Début (s)</label>
-                  <input
-                    type="number"
-                    step={0.1}
-                    value={selScene.start}
-                    onChange={(e) =>
-                      commitProject((p) => ({
-                        ...p,
-                        scenes: p.scenes.map((s) =>
-                          s.id === selScene.id ? { ...s, start: Math.max(0, Number(e.target.value)) } : s
-                        ),
-                      }), false)
-                    }
-                    className="w-full rounded border border-white/12 bg-black/35 px-2 py-1 font-mono text-white"
-                  />
+              <div className="space-y-2 rounded-lg border border-white/10 bg-black/25 p-2">
+                <div className="flex items-center justify-between text-[10px]">
+                  <span className="text-white/55">Plage (scènes collées)</span>
+                  <span className="font-mono tabular-nums text-amber-300">
+                    {selScene.start.toFixed(1)}s → {selScene.end.toFixed(1)}s
+                  </span>
                 </div>
                 <div>
-                  <label className="mb-1 block text-[10px] text-white/55">Fin (s)</label>
-                  <input
-                    type="number"
-                    step={0.1}
-                    value={selScene.end}
-                    onChange={(e) =>
-                      commitProject((p) => ({
-                        ...p,
-                        scenes: p.scenes.map((s) =>
-                          s.id === selScene.id ? { ...s, end: Math.max(s.start + 0.5, Number(e.target.value)) } : s
-                        ),
-                      }), false)
-                    }
-                    className="w-full rounded border border-white/12 bg-black/35 px-2 py-1 font-mono text-white"
-                  />
+                  <label className="mb-1 block text-[10px] text-white/55">Durée de la scène (s)</label>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleResizeClip(
+                          { kind: 'scene', id: selScene.id },
+                          selScene.start,
+                          Number(Math.max(selScene.start + 1, selScene.end - 0.5).toFixed(2))
+                        )
+                      }
+                      className="flex h-7 w-7 items-center justify-center rounded border border-white/12 bg-white/[0.04] text-white/80 hover:bg-white/10 cursor-pointer"
+                      aria-label="Réduire la durée de la scène"
+                    >
+                      <Minus className="h-3 w-3" />
+                    </button>
+                    <input
+                      type="number"
+                      min={1}
+                      max={MAX_VIDEO_DURATION}
+                      step={0.5}
+                      value={Number((selScene.end - selScene.start).toFixed(2))}
+                      onChange={(e) => {
+                        const durVal = Math.max(1, Math.min(MAX_VIDEO_DURATION, Number(e.target.value) || 1));
+                        handleResizeClip(
+                          { kind: 'scene', id: selScene.id },
+                          selScene.start,
+                          Number((selScene.start + durVal).toFixed(2))
+                        );
+                      }}
+                      className="min-w-0 flex-1 rounded border border-white/12 bg-black/35 px-2 py-1 text-center font-mono text-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleResizeClip(
+                          { kind: 'scene', id: selScene.id },
+                          selScene.start,
+                          Number(Math.min(MAX_VIDEO_DURATION, selScene.end + 0.5).toFixed(2))
+                        )
+                      }
+                      className="flex h-7 w-7 items-center justify-center rounded border border-white/12 bg-white/[0.04] text-white/80 hover:bg-white/10 cursor-pointer"
+                      aria-label="Allonger la durée de la scène"
+                    >
+                      <Plus className="h-3 w-3" />
+                    </button>
+                  </div>
+                  <div className="mt-1.5 grid grid-cols-5 gap-1">
+                    {[2, 3, 4, 6, 8].map((sec) => {
+                      const isMatch = Math.abs(selScene.end - selScene.start - sec) < 0.05;
+                      return (
+                        <button
+                          key={sec}
+                          type="button"
+                          onClick={() =>
+                            handleResizeClip(
+                              { kind: 'scene', id: selScene.id },
+                              selScene.start,
+                              selScene.start + sec
+                            )
+                          }
+                          className={`rounded border py-0.5 font-mono text-[10px] cursor-pointer ${
+                            isMatch
+                              ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                              : 'border-white/10 bg-white/[0.03] text-white/65 hover:bg-white/[0.08]'
+                          }`}
+                        >
+                          {sec}s
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
+                {project.scenes.length > 1 && (
+                  <div className="flex items-center gap-1 pt-1 border-t border-white/8">
+                    <button
+                      type="button"
+                      disabled={project.scenes[0]?.id === selScene.id}
+                      onClick={() => handleReorderScene(selScene.id, -1)}
+                      className="flex flex-1 items-center justify-center gap-1 rounded border border-white/10 bg-white/[0.03] py-1 text-[10px] text-white/75 hover:bg-white/10 disabled:opacity-30 cursor-pointer"
+                    >
+                      <ArrowUp className="h-3 w-3" /> Plus tôt
+                    </button>
+                    <button
+                      type="button"
+                      disabled={project.scenes[project.scenes.length - 1]?.id === selScene.id}
+                      onClick={() => handleReorderScene(selScene.id, 1)}
+                      className="flex flex-1 items-center justify-center gap-1 rounded border border-white/10 bg-white/[0.03] py-1 text-[10px] text-white/75 hover:bg-white/10 disabled:opacity-30 cursor-pointer"
+                    >
+                      <ArrowDown className="h-3 w-3" /> Plus tard
+                    </button>
+                  </div>
+                )}
               </div>
               <div>
                 <label className="mb-1 block text-[11px] text-white/55">Décor 3D ({SCENE_OPTIONS.length})</label>
@@ -2861,33 +3137,60 @@ export default function App() {
                   ))}
                 </div>
               </div>
-              <div>
-                <label className="mb-1 block text-[11px] text-white/55">Transition d’entrée</label>
+              <div className="space-y-2">
+                <label className="block text-[11px] text-white/55">Transition d’entrée</label>
                 <div className="grid grid-cols-2 gap-1">
                   {TRANSITION_OPTIONS.map((tr) => (
                     <button
                       key={tr.id}
                       type="button"
                       onClick={() =>
-                        commitProject((p) => ({
-                          ...p,
-                          scenes: p.scenes.map((s) => (s.id === selScene.id ? { ...s, transition: tr.id } : s)),
-                        }))
+                        handleUpdateSceneTransition(selScene.id, tr.id, selScene.transitionDuration || 0.45)
                       }
                       className={`rounded border px-2 py-1 text-[11px] cursor-pointer ${
                         selScene.transition === tr.id
                           ? 'border-amber-500 bg-amber-500/15 text-amber-200'
-                          : 'border-white/10 bg-white/[0.03] text-white/75'
+                          : 'border-white/10 bg-white/[0.03] text-white/75 hover:bg-white/[0.08]'
                       }`}
                     >
                       {tr.label}
                     </button>
                   ))}
                 </div>
+                {selScene.start > 0.01 && selScene.transition !== 'none' && (
+                  <div className="space-y-1.5 rounded border border-white/8 bg-black/20 p-2">
+                    <div className="flex items-center justify-between text-[10px] text-white/65">
+                      <span>Durée de transition</span>
+                      <span className="font-mono tabular-nums text-amber-300">
+                        {(selScene.transitionDuration || 0.45).toFixed(2)}s
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.2}
+                      max={1.5}
+                      step={0.05}
+                      value={selScene.transitionDuration || 0.45}
+                      onChange={(e) =>
+                        handleUpdateSceneTransition(selScene.id, selScene.transition, Number(e.target.value))
+                      }
+                      className="studio-slider w-full"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleTestTransition(selScene.start, selScene.transitionDuration || 0.45)
+                      }
+                      className="flex w-full items-center justify-center gap-1 rounded bg-amber-500/20 py-1 text-[10px] font-semibold text-amber-200 hover:bg-amber-500/30 cursor-pointer"
+                    >
+                      <Play className="h-3 w-3 fill-current" /> Tester la transition
+                    </button>
+                  </div>
+                )}
               </div>
               <div className="space-y-1.5 pt-1 border-t border-white/8">
                 {[
-                  { key: 'busEnabled' as const, label: 'Taxi-Bus' },
+                  { key: 'busEnabled' as const, label: 'Minibus' },
                   { key: 'motoEnabled' as const, label: 'Moto-Taxi' },
                   { key: 'carEnabled' as const, label: 'Voiture' },
                   { key: 'crowdEnabled' as const, label: 'Foule' },
@@ -3896,6 +4199,9 @@ export default function App() {
         onCenterClip={handleCenterClip}
         onDeleteClip={handleDeleteClip}
         onMoveClip={handleMoveClip}
+        onResizeClip={handleResizeClip}
+        onUpdateSceneTransition={handleUpdateSceneTransition}
+        onTestTransition={handleTestTransition}
         onAddScene={addSceneAtPlayhead}
         onAddCameraKey={addCameraKeyframeAtPlayhead}
         onAddActionClip={addActionClipAtPlayhead}

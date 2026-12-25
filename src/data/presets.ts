@@ -304,12 +304,15 @@ export const WEATHER_OPTIONS: { id: WeatherMode; label: string }[] = [
   { id: 'wind', label: 'Vent' },
 ];
 
-export const TRANSITION_OPTIONS: { id: TransitionType; label: string }[] = [
-  { id: 'none', label: 'Aucune' },
-  { id: 'fade', label: 'Fondu noir' },
-  { id: 'zoom', label: 'Zoom' },
-  { id: 'flash', label: 'Flash' },
-  { id: 'slide', label: 'Glissement' },
+export const TRANSITION_OPTIONS: { id: TransitionType; label: string; short: string }[] = [
+  { id: 'none', label: 'Coupe sèche', short: 'Coupe' },
+  { id: 'fade', label: 'Fondu noir', short: 'Noir' },
+  { id: 'white_fade', label: 'Fondu blanc', short: 'Blanc' },
+  { id: 'flash', label: 'Flash', short: 'Flash' },
+  { id: 'zoom', label: 'Zoom', short: 'Zoom' },
+  { id: 'slide', label: 'Glissement →', short: 'Gliss →' },
+  { id: 'slide_up', label: 'Glissement ↑', short: 'Gliss ↑' },
+  { id: 'wipe', label: 'Volet rideau', short: 'Volet' },
 ];
 
 export const SUBTITLE_STYLE_OPTIONS: { id: SubtitleStyle; label: string }[] = [
@@ -352,12 +355,14 @@ export const SHIRT_PALETTE = ['#ef4444', '#facc15', '#a855f7', '#38bdf8', '#22c5
 export const PANTS_PALETTE = ['#f8fafc', '#2563eb', '#334155', '#18181b', '#78350f', '#0f766e'];
 
 export const CAMERA_PRESETS: CameraPresetOption[] = [
-  { id: 'tiktok', label: 'Plan TikTok', position: [0.3, 3.0, 14.5], target: [0, 1.85, -4], fov: 48 },
-  { id: 'tracking', label: 'Travelling', position: [1.6, 2.35, 11.2], target: [0.2, 1.65, 2.5], fov: 44 },
-  { id: 'roundabout', label: 'Rond-Point', position: [12.5, 6.2, 4.5], target: [0, 2.4, -14], fov: 50 },
-  { id: 'closeup', label: 'Gros Plan', position: [1.1, 2.25, 8.2], target: [0.7, 1.85, 3.4], fov: 38 },
-  { id: 'aerial', label: 'Plongeante', position: [-14, 15.5, 14], target: [0, 1.0, -7], fov: 46 },
-  { id: 'bus', label: 'Taxi-Bus', position: [-8.5, 2.6, 5.2], target: [-3.2, 1.9, -6.5], fov: 46 },
+  { id: 'wide', label: 'Plan large', position: [0.3, 3.4, 15.2], target: [0, 1.85, -3.5], fov: 50 },
+  { id: 'front_hero', label: 'Face héros', position: [0.4, 2.25, 10.6], target: [0.2, 1.85, 2.8], fov: 44 },
+  { id: 'two_shot', label: 'Dialogue 2P', position: [-2.4, 2.15, 9.6], target: [0.3, 1.8, 1.8], fov: 42 },
+  { id: 'closeup', label: 'Gros plan', position: [0.9, 2.15, 7.6], target: [0.35, 1.9, 3.2], fov: 36 },
+  { id: 'tracking', label: 'Travelling 3/4', position: [4.8, 2.45, 10.8], target: [0, 1.75, 0.5], fov: 45 },
+  { id: 'ots', label: 'Plan épaule', position: [-1.8, 2.2, 6.2], target: [0.9, 1.85, 0.2], fov: 42 },
+  { id: 'aerial', label: 'Plongée', position: [-12.5, 14.2, 13.5], target: [0, 1.0, -5], fov: 46 },
+  { id: 'low_angle', label: 'Contre-plongée', position: [0.6, 0.95, 9.4], target: [0, 2.4, 0.5], fov: 50 },
 ];
 
 export const DEFAULT_PROJECT: StudioProject = {
@@ -610,7 +615,7 @@ export const DEFAULT_PROJECT: StudioProject = {
   cameraKeyframes: [
     { id: 'cam-1', label: 'Ouverture', time: 0, position: [0.3, 3.0, 14.8], target: [0, 1.85, -4], fov: 48 },
     { id: 'cam-2', label: 'Approche Shontel', time: 4.5, position: [1.5, 2.35, 10.6], target: [0.6, 1.8, 4.2], fov: 44 },
-    { id: 'cam-3', label: 'Angle Taxi-Bus', time: 8.8, position: [-4.6, 2.9, 10.2], target: [-0.8, 1.9, -2.5], fov: 50 },
+    { id: 'cam-3', label: 'Travelling 3/4', time: 8.8, position: [-4.6, 2.9, 10.2], target: [-0.8, 1.9, -2.5], fov: 50 },
     { id: 'cam-4', label: 'Final', time: 14.0, position: [0.8, 3.8, 15.8], target: [0, 2.2, -5.5], fov: 48 },
   ],
 };
