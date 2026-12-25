@@ -1,0 +1,1000 @@
+import * as THREE from 'three';
+import type { ExpressionType, LightingMood, ShirtPattern } from '../types/studio';
+
+function makeCanvas(width: number, height: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d')!;
+  return [canvas, ctx];
+}
+
+function finalizeColorTexture(
+  canvas: HTMLCanvasElement,
+  maxAnisotropy: number,
+  repeatX = 1,
+  repeatY = 1
+): THREE.CanvasTexture {
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAnisotropy;
+  if (repeatX !== 1 || repeatY !== 1) {
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(repeatX, repeatY);
+  }
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export function createSkyGradientTexture(mood: LightingMood): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(512, 512);
+  const grad = ctx.createLinearGradient(0, 0, 0, 512);
+
+  if (mood === 'sun') {
+    grad.addColorStop(0.0, '#1e64d6');
+    grad.addColorStop(0.32, '#4a94f3');
+    grad.addColorStop(0.62, '#99c9fb');
+    grad.addColorStop(0.84, '#d9ecff');
+    grad.addColorStop(1.0, '#eef5ff');
+  } else if (mood === 'golden') {
+    grad.addColorStop(0.0, '#2b5899');
+    grad.addColorStop(0.35, '#7a9ec4');
+    grad.addColorStop(0.62, '#f2be7e');
+    grad.addColorStop(0.85, '#ffe0a8');
+    grad.addColorStop(1.0, '#fff0c9');
+  } else if (mood === 'sunset') {
+    grad.addColorStop(0.0, '#1f234f');
+    grad.addColorStop(0.28, '#5f376e');
+    grad.addColorStop(0.56, '#c75965');
+    grad.addColorStop(0.8, '#f59b5c');
+    grad.addColorStop(1.0, '#ffd499');
+  } else {
+    grad.addColorStop(0.0, '#050814');
+    grad.addColorStop(0.4, '#0c1530');
+    grad.addColorStop(0.76, '#1a284f');
+    grad.addColorStop(1.0, '#24355e');
+  }
+
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Subtle fluffy stylized clouds for daytime moods
+  if (mood === 'sun' || mood === 'golden') {
+    ctx.fillStyle = mood === 'sun' ? 'rgba(255,255,255,0.22)' : 'rgba(255,244,214,0.2)';
+    const clouds = [
+      [110, 145, 78, 22],
+      [350, 118, 95, 26],
+      [230, 210, 68, 18],
+      [440, 225, 62, 16],
+      [75, 240, 56, 15],
+    ];
+    for (const [cx, cy, rx, ry] of clouds) {
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(cx - rx * 0.35, cy - ry * 0.45, rx * 0.45, ry * 0.9, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(cx + rx * 0.28, cy - ry * 0.55, rx * 0.4, ry * 0.85, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (mood === 'night') {
+    // Subtle starfield
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    for (let i = 0; i < 95; i++) {
+      const sx = (i * 197 + 31) % 512;
+      const sy = (i * 83 + 17) % 290;
+      const sr = (i % 3 === 0 ? 1.6 : 0.9);
+      ctx.beginPath();
+      ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.mapping = THREE.EquirectangularReflectionMapping;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export function createRoadTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(512, 512);
+  ctx.fillStyle = '#363b45';
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Subtle asphalt grain
+  for (let i = 0; i < 3600; i++) {
+    const x = (i * 73) % 512;
+    const y = (i * 139 + Math.floor(i / 512) * 19) % 512;
+    const shade = 44 + ((i * 29) % 24);
+    ctx.fillStyle = `rgb(${shade},${shade + 3},${shade + 8})`;
+    ctx.fillRect(x, y, 2, 2);
+  }
+
+  // Slight tire wear tracks
+  const wear = ctx.createLinearGradient(0, 0, 512, 0);
+  wear.addColorStop(0, 'rgba(0,0,0,0.22)');
+  wear.addColorStop(0.18, 'rgba(255,255,255,0.03)');
+  wear.addColorStop(0.32, 'rgba(0,0,0,0.12)');
+  wear.addColorStop(0.5, 'rgba(255,255,255,0.02)');
+  wear.addColorStop(0.68, 'rgba(0,0,0,0.12)');
+  wear.addColorStop(0.84, 'rgba(255,255,255,0.03)');
+  wear.addColorStop(1, 'rgba(0,0,0,0.22)');
+  ctx.fillStyle = wear;
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Side white lines
+  ctx.fillStyle = 'rgba(241, 245, 249, 0.85)';
+  ctx.fillRect(18, 0, 12, 512);
+  ctx.fillRect(482, 0, 12, 512);
+
+  // Center yellow dashed line
+  ctx.fillStyle = '#facc15';
+  for (let y = 24; y < 512; y += 160) {
+    ctx.fillRect(245, y, 22, 92);
+  }
+
+  return finalizeColorTexture(canvas, maxAnisotropy, 1, 5);
+}
+
+export function createCrosswalkTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(512, 256);
+  ctx.fillStyle = '#363b45';
+  ctx.fillRect(0, 0, 512, 256);
+
+  // Asphalt noise
+  for (let i = 0; i < 1600; i++) {
+    const x = (i * 97) % 512;
+    const y = (i * 53) % 256;
+    const s = 45 + (i % 20);
+    ctx.fillStyle = `rgb(${s},${s + 3},${s + 7})`;
+    ctx.fillRect(x, y, 2, 2);
+  }
+
+  // Bold white zebra stripes (matching the TikTok reference!)
+  ctx.fillStyle = '#f8fafc';
+  const stripes = 6;
+  const gap = 512 / stripes;
+  for (let i = 0; i < stripes; i++) {
+    ctx.fillRect(i * gap + 12, 20, gap - 24, 216);
+  }
+
+  // Yellow center tick visible between stripes
+  ctx.fillStyle = '#facc15';
+  ctx.fillRect(245, 195, 22, 55);
+  ctx.fillRect(245, 6, 22, 42);
+
+  return finalizeColorTexture(canvas, maxAnisotropy);
+}
+
+export function createSidewalkTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(256, 256);
+  ctx.fillStyle = '#d1d5db';
+  ctx.fillRect(0, 0, 256, 256);
+
+  ctx.strokeStyle = '#9ca3af';
+  ctx.lineWidth = 4;
+  for (let x = 0; x <= 256; x += 64) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, 256);
+    ctx.stroke();
+  }
+  for (let y = 0; y <= 256; y += 64) {
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(256, y);
+    ctx.stroke();
+  }
+
+  // subtle speckles
+  for (let i = 0; i < 650; i++) {
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.18)' : 'rgba(71,85,105,0.08)';
+    ctx.fillRect((i * 41) % 256, (i * 89) % 256, 3, 3);
+  }
+
+  return finalizeColorTexture(canvas, maxAnisotropy, 1, 14);
+}
+
+export function createGrassTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(256, 256);
+  ctx.fillStyle = '#3cb043';
+  ctx.fillRect(0, 0, 256, 256);
+
+  for (let i = 0; i < 900; i++) {
+    const x = (i * 71) % 256;
+    const y = (i * 113) % 256;
+    ctx.fillStyle = i % 3 === 0 ? '#55c758' : i % 3 === 1 ? '#2f9937' : '#65d45f';
+    ctx.fillRect(x, y, 4, 8);
+  }
+
+  return finalizeColorTexture(canvas, maxAnisotropy, 8, 8);
+}
+
+export function createWaterTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(256, 256);
+  const g = ctx.createRadialGradient(128, 128, 16, 128, 128, 128);
+  g.addColorStop(0, '#7dd3fc');
+  g.addColorStop(0.5, '#0ea5e9');
+  g.addColorStop(1, '#0284c7');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 256, 256);
+
+  ctx.strokeStyle = 'rgba(224,242,254,0.45)';
+  ctx.lineWidth = 4;
+  for (const r of [34, 64, 92, 114]) {
+    ctx.beginPath();
+    ctx.arc(128, 128, r, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  return finalizeColorTexture(canvas, maxAnisotropy);
+}
+
+export function createContactShadowTexture(): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(128, 128);
+  const grad = ctx.createRadialGradient(64, 64, 8, 64, 64, 62);
+  grad.addColorStop(0, 'rgba(10, 14, 24, 0.55)');
+  grad.addColorStop(0.55, 'rgba(10, 14, 24, 0.24)');
+  grad.addColorStop(1, 'rgba(10, 14, 24, 0.0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 128, 128);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export function createShirtTextureFromDataUrl(
+  dataUrl: string,
+  fallbackColor: string,
+  maxAnisotropy: number
+): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(256, 256);
+  ctx.fillStyle = fallbackColor;
+  ctx.fillRect(0, 0, 256, 256);
+  const tex = finalizeColorTexture(canvas, maxAnisotropy);
+  const img = new Image();
+  img.onload = () => {
+    ctx.drawImage(img, 0, 0, 256, 256);
+    tex.needsUpdate = true;
+  };
+  img.src = dataUrl;
+  return tex;
+}
+
+export function createShirtTexture(
+  pattern: ShirtPattern,
+  primary: string,
+  accent: string,
+  maxAnisotropy: number,
+  customDataUrl?: string
+): THREE.CanvasTexture {
+  if (pattern === 'custom' && customDataUrl) {
+    return createShirtTextureFromDataUrl(customDataUrl, primary, maxAnisotropy);
+  }
+  const [canvas, ctx] = makeCanvas(256, 256);
+  ctx.fillStyle = primary;
+  ctx.fillRect(0, 0, 256, 256);
+
+  if (pattern === 'plaid') {
+    // Crisp blue/white gingham plaid like the screenshot character!
+    ctx.fillStyle = accent;
+    ctx.globalAlpha = 0.72;
+    for (let x = 0; x < 256; x += 36) {
+      ctx.fillRect(x, 0, 14, 256);
+    }
+    for (let y = 0; y < 256; y += 36) {
+      ctx.fillRect(0, y, 256, 14);
+    }
+    ctx.globalAlpha = 0.22;
+    ctx.fillStyle = '#ffffff';
+    for (let x = 18; x < 256; x += 36) {
+      ctx.fillRect(x, 0, 4, 256);
+    }
+    ctx.globalAlpha = 1;
+  } else if (pattern === 'stripes') {
+    ctx.fillStyle = accent;
+    for (let y = 0; y < 256; y += 34) {
+      ctx.fillRect(0, y, 256, 16);
+    }
+  } else if (pattern === 'wax') {
+    // Vibrant African wax geometric diamonds & circles
+    ctx.fillStyle = accent;
+    for (let y = 0; y < 256; y += 64) {
+      for (let x = 0; x < 256; x += 64) {
+        ctx.save();
+        ctx.translate(x + 32, y + 32);
+        ctx.rotate(Math.PI / 4);
+        ctx.fillRect(-18, -18, 36, 36);
+        ctx.fillStyle = primary;
+        ctx.fillRect(-9, -9, 18, 18);
+        ctx.restore();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(x + 32, y + 32, 5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = accent;
+      }
+    }
+  } else if (pattern === 'sport') {
+    // Jersey collar + chest stripe + bold number
+    ctx.fillStyle = accent;
+    ctx.fillRect(0, 118, 256, 28);
+    ctx.fillStyle = '#111827';
+    ctx.fillRect(0, 146, 256, 8);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 92px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('10', 128, 134);
+  } else {
+    // Solid with subtle fabric weave & collar highlight
+    ctx.fillStyle = 'rgba(255,255,255,0.06)';
+    for (let y = 0; y < 256; y += 8) {
+      ctx.fillRect(0, y, 256, 2);
+    }
+    ctx.fillStyle = 'rgba(0,0,0,0.08)';
+    ctx.fillRect(0, 232, 256, 24);
+  }
+
+  return finalizeColorTexture(canvas, maxAnisotropy);
+}
+
+export function createFaceTexture(
+  skinColor: string,
+  expression: ExpressionType,
+  blinking: boolean,
+  maxAnisotropy: number
+): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(256, 256);
+
+  // Warm skin background
+  ctx.fillStyle = skinColor;
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Soft cheek blush
+  ctx.fillStyle = 'rgba(225, 110, 95, 0.22)';
+  ctx.beginPath();
+  ctx.ellipse(58, 162, 22, 12, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(198, 162, 22, 12, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  const drawHeart = (cx: number, cy: number, size: number, fill: string) => {
+    ctx.fillStyle = fill;
+    ctx.strokeStyle = '#1a1410';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy + size * 0.72);
+    ctx.bezierCurveTo(cx - size * 1.1, cy + size * 0.1, cx - size * 1.0, cy - size * 0.85, cx, cy - size * 0.28);
+    ctx.bezierCurveTo(cx + size * 1.0, cy - size * 0.85, cx + size * 1.1, cy + size * 0.1, cx, cy + size * 0.72);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  };
+
+  const drawStar = (cx: number, cy: number, r: number, fill: string) => {
+    ctx.fillStyle = fill;
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const ang = (i * Math.PI) / 4;
+      const rad = i % 2 === 0 ? r : r * 0.42;
+      const x = cx + Math.cos(ang) * rad;
+      const y = cy + Math.sin(ang) * rad;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    ctx.fill();
+  };
+
+  const drawEye = (cx: number, cy: number, isLeft: boolean) => {
+    if (blinking || expression === 'sleepy') {
+      ctx.strokeStyle = '#1a1410';
+      ctx.lineWidth = 10;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(cx - 18, cy + 5);
+      ctx.lineTo(cx + 18, cy + 5);
+      ctx.stroke();
+      return;
+    }
+
+    if (expression === 'laugh') {
+      ctx.strokeStyle = '#1a1410';
+      ctx.lineWidth = 10;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(cx, cy + 12, 18, Math.PI * 1.15, Math.PI * 1.85);
+      ctx.stroke();
+      return;
+    }
+
+    if (expression === 'cry') {
+      ctx.strokeStyle = '#1a1410';
+      ctx.lineWidth = 10;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      if (isLeft) {
+        ctx.moveTo(cx - 16, cy - 8);
+        ctx.lineTo(cx + 12, cy + 4);
+        ctx.lineTo(cx - 16, cy + 14);
+      } else {
+        ctx.moveTo(cx + 16, cy - 8);
+        ctx.lineTo(cx - 12, cy + 4);
+        ctx.lineTo(cx + 16, cy + 14);
+      }
+      ctx.stroke();
+      // Tears streaming down cheeks
+      ctx.fillStyle = '#38bdf8';
+      ctx.fillRect(cx - 9, cy + 18, 18, 40);
+      ctx.beginPath();
+      ctx.arc(cx, cy + 58, 9, 0, Math.PI * 2);
+      ctx.fill();
+      return;
+    }
+
+    if (expression === 'love') {
+      drawHeart(cx, cy, 20, '#f43f5e');
+      return;
+    }
+
+    if (expression === 'dizzy') {
+      ctx.strokeStyle = '#1a1410';
+      ctx.lineWidth = 8;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(cx - 14, cy - 14);
+      ctx.lineTo(cx + 14, cy + 14);
+      ctx.moveTo(cx + 14, cy - 14);
+      ctx.lineTo(cx - 14, cy + 14);
+      ctx.stroke();
+      return;
+    }
+
+    if (expression === 'cool' && !isLeft) {
+      ctx.strokeStyle = '#1a1410';
+      ctx.lineWidth = 9;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(cx, cy + 8, 16, Math.PI * 1.15, Math.PI * 1.85);
+      ctx.stroke();
+      return;
+    }
+
+    // Classic expressive oval white eyes with crisp dark outline
+    const wide = expression === 'shocked' || expression === 'scared' || expression === 'excited';
+    const rx = wide ? 20 : 17;
+    const ry = wide ? 26 : 22;
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = '#1a1410';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    if (expression === 'excited') {
+      drawStar(cx, cy, 12, '#f59e0b');
+      return;
+    }
+
+    // Pupil
+    ctx.fillStyle = '#18120e';
+    const px = expression === 'thinking' ? cx + 6 : cx;
+    const py = expression === 'thinking' ? cy - 5 : wide ? cy : cy + 1;
+    const pr = expression === 'scared' ? 4.5 : expression === 'shocked' ? 6.5 : 8.5;
+    ctx.beginPath();
+    ctx.arc(px, py, pr, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Specular glint
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(px - 3, py - 4.5, 3.0, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (expression === 'sad' && !isLeft) {
+      ctx.fillStyle = '#38bdf8';
+      ctx.beginPath();
+      ctx.arc(cx + 12, cy + 28, 7, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  };
+
+  drawEye(86, 122, true);
+  drawEye(170, 122, false);
+
+  // Eyebrows
+  ctx.strokeStyle = '#1d140e';
+  ctx.lineWidth = 9;
+  ctx.lineCap = 'round';
+  if (expression === 'angry') {
+    ctx.beginPath();
+    ctx.moveTo(58, 76);
+    ctx.lineTo(106, 92);
+    ctx.moveTo(198, 76);
+    ctx.lineTo(150, 92);
+    ctx.stroke();
+  } else if (expression === 'sad' || expression === 'cry' || expression === 'scared') {
+    ctx.beginPath();
+    ctx.moveTo(62, 92);
+    ctx.lineTo(108, 74);
+    ctx.moveTo(194, 92);
+    ctx.lineTo(148, 74);
+    ctx.stroke();
+  } else if (expression === 'shocked' || expression === 'excited') {
+    ctx.beginPath();
+    ctx.arc(86, 90, 22, Math.PI * 1.15, Math.PI * 1.85);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(170, 90, 22, Math.PI * 1.15, Math.PI * 1.85);
+    ctx.stroke();
+  } else if (expression === 'thinking') {
+    ctx.beginPath();
+    ctx.moveTo(64, 90);
+    ctx.lineTo(108, 88);
+    ctx.moveTo(148, 84);
+    ctx.quadraticCurveTo(170, 68, 192, 82);
+    ctx.stroke();
+  } else {
+    ctx.beginPath();
+    ctx.moveTo(64, 86);
+    ctx.quadraticCurveTo(86, 78, 108, 86);
+    ctx.moveTo(148, 86);
+    ctx.quadraticCurveTo(170, 78, 192, 86);
+    ctx.stroke();
+  }
+
+  // Mouth
+  ctx.strokeStyle = '#1d140e';
+  ctx.lineWidth = 8;
+  ctx.lineCap = 'round';
+  if (expression === 'happy' || expression === 'love' || expression === 'excited') {
+    ctx.fillStyle = '#5c1818';
+    ctx.beginPath();
+    ctx.arc(128, 174, 28, 0.08 * Math.PI, 0.92 * Math.PI);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(108, 177, 40, 8);
+  } else if (expression === 'laugh') {
+    ctx.fillStyle = '#5c1818';
+    ctx.beginPath();
+    ctx.arc(128, 170, 34, 0.05 * Math.PI, 0.95 * Math.PI);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#f87171';
+    ctx.beginPath();
+    ctx.arc(128, 196, 15, Math.PI, 0);
+    ctx.fill();
+  } else if (expression === 'shocked' || expression === 'sleepy') {
+    ctx.fillStyle = '#3b1515';
+    ctx.beginPath();
+    ctx.ellipse(128, 186, 17, 22, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  } else if (expression === 'scared') {
+    ctx.beginPath();
+    ctx.moveTo(98, 190);
+    ctx.quadraticCurveTo(113, 176, 128, 190);
+    ctx.quadraticCurveTo(143, 204, 158, 190);
+    ctx.stroke();
+  } else if (expression === 'cry') {
+    ctx.fillStyle = '#4a1818';
+    ctx.beginPath();
+    ctx.arc(128, 206, 28, Math.PI * 1.15, Math.PI * 1.85);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else if (expression === 'angry' || expression === 'sad') {
+    ctx.beginPath();
+    ctx.arc(128, 206, 26, Math.PI * 1.2, Math.PI * 1.8);
+    ctx.stroke();
+  } else if (expression === 'thinking') {
+    ctx.beginPath();
+    ctx.moveTo(108, 188);
+    ctx.lineTo(148, 184);
+    ctx.stroke();
+  } else if (expression === 'dizzy') {
+    ctx.beginPath();
+    ctx.moveTo(100, 188);
+    ctx.bezierCurveTo(116, 176, 140, 200, 156, 188);
+    ctx.stroke();
+  } else if (expression === 'cool') {
+    ctx.beginPath();
+    ctx.arc(122, 168, 26, 0.25 * Math.PI, 0.72 * Math.PI);
+    ctx.stroke();
+  } else if (expression === 'talk') {
+    ctx.fillStyle = '#4a1818';
+    ctx.beginPath();
+    ctx.ellipse(128, 184, 22, 14, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  } else {
+    // curious slight smile
+    ctx.beginPath();
+    ctx.arc(128, 166, 22, 0.18 * Math.PI, 0.82 * Math.PI);
+    ctx.stroke();
+  }
+
+  return finalizeColorTexture(canvas, maxAnisotropy);
+}
+
+export function createAwningTexture(
+  colorA: string,
+  colorB: string,
+  maxAnisotropy: number
+): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(256, 128);
+  const stripes = 8;
+  const w = 256 / stripes;
+  for (let i = 0; i < stripes; i++) {
+    ctx.fillStyle = i % 2 === 0 ? colorA : colorB;
+    ctx.fillRect(i * w, 0, w + 1, 128);
+  }
+  return finalizeColorTexture(canvas, maxAnisotropy);
+}
+
+export function createSignTexture(
+  label: string,
+  bg: string,
+  fg: string,
+  maxAnisotropy: number
+): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(512, 128);
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, 512, 128);
+  ctx.strokeStyle = fg;
+  ctx.lineWidth = 6;
+  ctx.strokeRect(10, 10, 492, 108);
+  ctx.fillStyle = fg;
+  ctx.font = 'bold 52px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, 256, 66);
+  return finalizeColorTexture(canvas, maxAnisotropy);
+}
+
+export function createTileFloorTexture(
+  colorA: string,
+  colorB: string,
+  groutColor: string,
+  cells: number,
+  repeatX: number,
+  repeatY: number,
+  maxAnisotropy: number
+): THREE.CanvasTexture {
+  const size = 512;
+  const [canvas, ctx] = makeCanvas(size, size);
+  const step = size / cells;
+  ctx.fillStyle = groutColor;
+  ctx.fillRect(0, 0, size, size);
+  const gap = Math.max(2, Math.round(step * 0.03));
+  for (let y = 0; y < cells; y++) {
+    for (let x = 0; x < cells; x++) {
+      ctx.fillStyle = (x + y) % 2 === 0 ? colorA : colorB;
+      ctx.fillRect(x * step + gap, y * step + gap, step - gap * 2, step - gap * 2);
+      // Subtle glossy corner highlight
+      ctx.fillStyle = 'rgba(255,255,255,0.06)';
+      ctx.fillRect(x * step + gap, y * step + gap, (step - gap * 2) * 0.5, (step - gap * 2) * 0.25);
+    }
+  }
+  return finalizeColorTexture(canvas, maxAnisotropy, repeatX, repeatY);
+}
+
+export function createWoodFloorTexture(
+  baseColor: string,
+  grainColor: string,
+  repeatX: number,
+  repeatY: number,
+  maxAnisotropy: number
+): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(512, 512);
+  ctx.fillStyle = baseColor;
+  ctx.fillRect(0, 0, 512, 512);
+  const planks = 8;
+  const ph = 512 / planks;
+  for (let i = 0; i < planks; i++) {
+    const shade = (i % 3 - 1) * 8;
+    ctx.fillStyle = shade === 0 ? baseColor : shade > 0 ? 'rgba(255,245,220,0.08)' : 'rgba(60,30,10,0.08)';
+    ctx.fillRect(0, i * ph, 512, ph);
+    // Plank seam
+    ctx.fillStyle = 'rgba(40,20,8,0.35)';
+    ctx.fillRect(0, i * ph, 512, 2);
+    const stagger = (i * 193) % 440;
+    ctx.fillRect(stagger, i * ph, 2, ph);
+    // Wood grain streaks
+    ctx.strokeStyle = grainColor;
+    ctx.globalAlpha = 0.22;
+    ctx.lineWidth = 2;
+    for (let g = 0; g < 6; g++) {
+      const gy = i * ph + 8 + g * ((ph - 16) / 6);
+      ctx.beginPath();
+      ctx.moveTo(0, gy);
+      ctx.bezierCurveTo(160, gy + ((i + g) % 2 === 0 ? 5 : -5), 340, gy - ((i + g) % 2 === 0 ? 4 : -4), 512, gy);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  }
+  return finalizeColorTexture(canvas, maxAnisotropy, repeatX, repeatY);
+}
+
+export function createAshlarStoneTexture(
+  baseColor: string,
+  mortarColor: string,
+  repeatX: number,
+  repeatY: number,
+  maxAnisotropy: number
+): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(512, 512);
+  ctx.fillStyle = mortarColor;
+  ctx.fillRect(0, 0, 512, 512);
+  const rows = 8;
+  const cols = 4;
+  const rh = 512 / rows;
+  const cw = 512 / cols;
+  for (let r = 0; r < rows; r++) {
+    const offset = r % 2 === 0 ? 0 : cw / 2;
+    for (let c = -1; c <= cols; c++) {
+      const bx = c * cw + offset + 3;
+      const by = r * rh + 3;
+      ctx.fillStyle = baseColor;
+      ctx.fillRect(bx, by, cw - 6, rh - 6);
+      const tint = ((r * 7 + c * 13) % 5) - 2;
+      ctx.fillStyle = tint > 0 ? 'rgba(255,255,255,0.06)' : tint < 0 ? 'rgba(90,75,55,0.07)' : 'transparent';
+      ctx.fillRect(bx, by, cw - 6, rh - 6);
+      // subtle speckles
+      ctx.fillStyle = 'rgba(110,95,75,0.1)';
+      ctx.fillRect(bx + ((r * 37) % 80), by + ((c * 19 + 40) % 40), 4, 3);
+    }
+  }
+  return finalizeColorTexture(canvas, maxAnisotropy, repeatX, repeatY);
+}
+
+export function createBrickTexture(
+  brickColor: string,
+  mortarColor: string,
+  repeatX: number,
+  repeatY: number,
+  maxAnisotropy: number
+): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(256, 256);
+  ctx.fillStyle = mortarColor;
+  ctx.fillRect(0, 0, 256, 256);
+  const rows = 8;
+  const cols = 4;
+  const rh = 256 / rows;
+  const cw = 256 / cols;
+  for (let r = 0; r < rows; r++) {
+    const off = r % 2 === 0 ? 0 : cw / 2;
+    for (let c = -1; c <= cols; c++) {
+      ctx.fillStyle = brickColor;
+      ctx.fillRect(c * cw + off + 2, r * rh + 2, cw - 4, rh - 4);
+      ctx.fillStyle = (r + c) % 3 === 0 ? 'rgba(0,0,0,0.08)' : 'rgba(255,255,255,0.05)';
+      ctx.fillRect(c * cw + off + 2, r * rh + 2, cw - 4, rh - 4);
+    }
+  }
+  return finalizeColorTexture(canvas, maxAnisotropy, repeatX, repeatY);
+}
+
+export function createMarbleTexture(
+  repeatX: number,
+  repeatY: number,
+  maxAnisotropy: number
+): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(512, 512);
+  ctx.fillStyle = '#f8f7f3';
+  ctx.fillRect(0, 0, 512, 512);
+  // Subtle diagonal veining
+  for (let i = 0; i < 18; i++) {
+    ctx.strokeStyle = i % 3 === 0 ? 'rgba(180,160,120,0.22)' : 'rgba(148,163,184,0.18)';
+    ctx.lineWidth = i % 4 === 0 ? 3.5 : 1.5;
+    ctx.beginPath();
+    const sy = (i * 47) % 512;
+    ctx.moveTo(0, sy);
+    ctx.bezierCurveTo(150, sy + ((i % 2) * 70 - 35), 340, sy - ((i % 3) * 40 - 40), 512, (sy + 95) % 512);
+    ctx.stroke();
+  }
+  // Slab seams
+  ctx.strokeStyle = 'rgba(198,179,134,0.35)';
+  ctx.lineWidth = 3;
+  for (let p = 0; p <= 512; p += 128) {
+    ctx.beginPath(); ctx.moveTo(p, 0); ctx.lineTo(p, 512); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, p); ctx.lineTo(512, p); ctx.stroke();
+  }
+  return finalizeColorTexture(canvas, maxAnisotropy, repeatX, repeatY);
+}
+
+export function createChalkboardTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(1024, 384);
+  const grad = ctx.createLinearGradient(0, 0, 1024, 384);
+  grad.addColorStop(0, '#14472c');
+  grad.addColorStop(0.5, '#195434');
+  grad.addColorStop(1, '#123f27');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 1024, 384);
+
+  // Subtle dusty eraser clouds
+  for (let i = 0; i < 40; i++) {
+    const cx = (i * 173 + 50) % 1024;
+    const cy = (i * 97 + 40) % 384;
+    ctx.fillStyle = 'rgba(255,255,255,0.03)';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, 48 + (i % 5) * 14, 24 + (i % 3) * 10, 0.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Faint ruled guide lines
+  ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+  ctx.lineWidth = 2;
+  for (let y = 78; y < 340; y += 52) {
+    ctx.beginPath();
+    ctx.moveTo(32, y);
+    ctx.lineTo(992, y);
+    ctx.stroke();
+  }
+
+  // Chalk notes (French school aesthetic!)
+  ctx.fillStyle = 'rgba(248,250,252,0.92)';
+  ctx.font = 'bold 46px "Plus Jakarta Sans", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('LEÇON DU JOUR : HISTOIRE & MATHS', 512, 62);
+  ctx.strokeStyle = 'rgba(253,224,71,0.75)';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(148, 76);
+  ctx.lineTo(876, 76);
+  ctx.stroke();
+
+  ctx.textAlign = 'left';
+  ctx.font = 'bold 34px "Plus Jakarta Sans", sans-serif';
+  ctx.fillStyle = 'rgba(248,250,252,0.88)';
+  ctx.fillText('1) 12 × 4 = 48', 58, 138);
+  ctx.fillText('2) 25 + 75 = 100', 58, 198);
+  ctx.fillStyle = 'rgba(253,224,71,0.9)';
+  ctx.fillText('Règle : Toujours être attentif !', 58, 272);
+  ctx.fillStyle = 'rgba(186,230,253,0.85)';
+  ctx.font = 'bold 30px "Plus Jakarta Sans", sans-serif';
+  ctx.fillText('Devoir pour lundi : Chapitre 3', 58, 330);
+
+  // Simple triangle geometry diagram on right
+  ctx.strokeStyle = 'rgba(248,250,252,0.82)';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(740, 290);
+  ctx.lineTo(910, 290);
+  ctx.lineTo(740, 145);
+  ctx.closePath();
+  ctx.stroke();
+  ctx.strokeRect(740, 266, 24, 24);
+  ctx.fillStyle = 'rgba(248,250,252,0.82)';
+  ctx.font = 'bold 26px sans-serif';
+  ctx.fillText('A', 716, 148);
+  ctx.fillText('B', 716, 304);
+  ctx.fillText('C', 922, 304);
+  ctx.fillText('a² + b² = c²', 748, 344);
+
+  return finalizeColorTexture(canvas, maxAnisotropy);
+}
+
+export function createClockTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(256, 256);
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.arc(128, 128, 118, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#1e293b';
+  ctx.lineWidth = 10;
+  ctx.stroke();
+
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2 - Math.PI / 2;
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = i % 3 === 0 ? 7 : 3.5;
+    ctx.beginPath();
+    ctx.moveTo(128 + Math.cos(a) * 86, 128 + Math.sin(a) * 86);
+    ctx.lineTo(128 + Math.cos(a) * 102, 128 + Math.sin(a) * 102);
+    ctx.stroke();
+  }
+  // Hour & minute hands (10:10)
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = 9;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(128, 128);
+  ctx.lineTo(86, 98);
+  ctx.stroke();
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.moveTo(128, 128);
+  ctx.lineTo(182, 92);
+  ctx.stroke();
+  ctx.fillStyle = '#ef4444';
+  ctx.beginPath();
+  ctx.arc(128, 128, 8, 0, Math.PI * 2);
+  ctx.fill();
+  return finalizeColorTexture(canvas, maxAnisotropy);
+}
+
+export function createPosterTexture(
+  title: string,
+  accent: string,
+  maxAnisotropy: number
+): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(256, 320);
+  ctx.fillStyle = '#f8fafc';
+  ctx.fillRect(0, 0, 256, 320);
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 14;
+  ctx.strokeRect(7, 7, 242, 306);
+  ctx.fillStyle = accent;
+  ctx.fillRect(20, 20, 216, 56);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 28px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(title, 128, 48);
+  // Stylized world map / chart blobs
+  const blobs = [
+    [70, 145, 34, 24, '#22c55e'],
+    [155, 138, 46, 32, '#16a34a'],
+    [118, 205, 28, 36, '#eab308'],
+    [192, 232, 24, 18, '#f97316'],
+    [68, 224, 22, 28, '#0ea5e9'],
+  ] as const;
+  for (const [bx, by, rx, ry, col] of blobs) {
+    ctx.fillStyle = col;
+    ctx.beginPath();
+    ctx.ellipse(bx, by, rx, ry, 0.25, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.fillStyle = '#334155';
+  ctx.fillRect(34, 276, 188, 12);
+  return finalizeColorTexture(canvas, maxAnisotropy);
+}
+
+export function createMenuBoardTexture(
+  title: string,
+  lines: string[],
+  maxAnisotropy: number
+): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(512, 256);
+  ctx.fillStyle = '#18181b';
+  ctx.fillRect(0, 0, 512, 256);
+  ctx.strokeStyle = '#d97706';
+  ctx.lineWidth = 10;
+  ctx.strokeRect(10, 10, 492, 236);
+  ctx.fillStyle = '#fde047';
+  ctx.font = 'bold 38px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(title, 256, 56);
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = '600 26px sans-serif';
+  ctx.textAlign = 'left';
+  lines.forEach((line, i) => {
+    ctx.fillText(line, 44, 110 + i * 44);
+  });
+  return finalizeColorTexture(canvas, maxAnisotropy);
+}
+
+export function createBarberPoleTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(128, 256);
+  ctx.fillStyle = '#f8fafc';
+  ctx.fillRect(0, 0, 128, 256);
+  ctx.lineWidth = 22;
+  for (let i = -2; i < 6; i++) {
+    ctx.strokeStyle = i % 2 === 0 ? '#ef4444' : '#2563eb';
+    ctx.beginPath();
+    ctx.moveTo(-20, i * 64);
+    ctx.lineTo(148, i * 64 + 128);
+    ctx.stroke();
+  }
+  return finalizeColorTexture(canvas, maxAnisotropy, 1, 1);
+}
+

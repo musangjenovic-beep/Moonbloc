@@ -1,0 +1,2430 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import type {
+  AnimationType,
+  BubbleScreenProjection,
+  CameraKeyframe,
+  CharacterConfig,
+  ExpressionType,
+  LightingMood,
+  SceneCharacterState,
+  SceneItem,
+  SceneObject,
+  ScenePresetId,
+  SfxId,
+  StudioProject,
+  SubtitleItem,
+  TransitionOverlayState,
+  VfxClip,
+} from '../types/studio';
+import { buildCssFilter } from '../data/presets';
+import { StudioAudio } from './audio';
+import { createExtraEnvironment } from './extraScenes';
+import {
+  type CharacterRig,
+  type EnvironmentRig,
+  type MinibusRig,
+  type VehicleRig,
+  createCharacterRig,
+  createEnvironment,
+  createMinibus,
+  createMotoTaxi,
+  createSedanCar,
+  disposeCharacterRig,
+} from './models';
+import {
+  type SceneObjectRig,
+  createSceneObjectRig,
+  createSpecialEnvironment,
+} from './sceneBuilder';
+import { createSkyGradientTexture } from './textures';
+
+const INDOOR_PRESETS = new Set<ScenePresetId>([
+  'classe',
+  'salon',
+  'boulangerie',
+  'palais',
+  'snack',
+]);
+
+const TRAFFIC_PRESETS = new Set<ScenePresetId>([
+  'avenue',
+  'marche',
+  'lagune',
+  'rue_marchande',
+]);
+
+function isExtraPreset(
+  preset: ScenePresetId
+): preset is Extract<ScenePresetId, 'boulangerie' | 'mairie' | 'palais' | 'rue_marchande' | 'fete_nuit' | 'snack'> {
+  return (
+    preset === 'boulangerie' ||
+    preset === 'mairie' ||
+    preset === 'palais' ||
+    preset === 'rue_marchande' ||
+    preset === 'fete_nuit' ||
+    preset === 'snack'
+  );
+}
+
+export interface EngineCallbacks {
+  onTimeUpdate: (time: number) => void;
+  onPlayingChange: (playing: boolean) => void;
+  onSelectCharacter: (id: string | null) => void;
+  onMoveCharacter: (id: string, x: number, z: number, sceneId?: string) => void;
+  onSelectSceneObject?: (id: string | null) => void;
+  onMoveSceneObject?: (id: string, x: number, z: number) => void;
+  onBubbleUpdate?: (bubble: BubbleScreenProjection | null) => void;
+  onTransitionUpdate?: (transition: TransitionOverlayState) => void;
+  onAudioEnergy?: (energy: number) => void;
+  onExportProgress?: (progress: number) => void;
+  onExportComplete?: (blob: Blob, filename: string) => void;
+  onExportError?: (msg: string) => void;
+}
+
+export type ModelingView = 'perspective' | 'top' | 'front' | 'side';
+
+interface Particle {
+  mesh: THREE.Mesh;
+  vel: THREE.Vector3;
+  rotVel: THREE.Vector3;
+  life: number;
+  maxLife: number;
+  gravity: number;
+}
+
+const _vecA = new THREE.Vector3();
+const _vecB = new THREE.Vector3();
+const _headVec = new THREE.Vector3();
+const _groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+const _mouse = new THREE.Vector2();
+const _dummy = new THREE.Object3D();
+
+function detectSoftwareGl(): boolean {
+  try {
+    const gl = document.createElement('canvas').getContext('webgl2');
+    if (!gl) return true;
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+    const gpu = String(gl.getParameter(param));
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+  } catch {
+    return false;
+  }
+}
+
+export class StudioEngine {
+  private container: HTMLElement;
+  private callbacks: EngineCallbacks;
+  private isSoftwareGl: boolean;
+  private renderer: THREE.WebGLRenderer;
+  private scene: THREE.Scene;
+  private camera: THREE.PerspectiveCamera;
+  private controls: OrbitControls;
+  private pmrem: THREE.PMREMGenerator;
+  private keyLight: THREE.DirectionalLight;
+  private hemiLight: THREE.HemisphereLight;
+  private rimLight: THREE.DirectionalLight;
+  private skyTex: THREE.CanvasTexture | null = null;
+  private maxAniso: number;
+
+  private envRig: EnvironmentRig | null = null;
+  private currentPreset: ScenePresetId | null = null;
+  private currentMood: LightingMood | null = null;
+  private minibus: MinibusRig;
+  private motoTaxi: VehicleRig;
+  private sedanCar: VehicleRig;
+  private characters = new Map<string, CharacterRig>();
+  private sceneObjects = new Map<string, SceneObjectRig>();
+  private sceneObjectsGroup = new THREE.Group();
+  private crowdGroup = new THREE.Group();
+  private crowdRigs: CharacterRig[] = [];
+  private particles: Particle[] = [];
+  private particleGroup = new THREE.Group();
+  private vfxSpawnCooldown = new Map<string, number>();
+  private lightningFlash = 0;
+  private shockwaveRing: THREE.Mesh;
+  private shockwaveAge = 99;
+
+  // Weather instanced meshes
+  private rainMesh: THREE.InstancedMesh;
+  private rainPositions: { x: number; y: number; z: number; s: number }[] = [];
+  private petalMesh: THREE.InstancedMesh;
+  private petalPositions: { x: number; y: number; z: number; vx: number; p: number }[] = [];
+
+  private audio = new StudioAudio();
+  private project: StudioProject;
+  private selectedId: string | null = null;
+  private selectedObjectId: string | null = null;
+  private dragMode = false;
+  private modelingMode = false;
+  private renderMode = false;
+  private draggingCharId: string | null = null;
+  private draggingObjectId: string | null = null;
+  private raycaster = new THREE.Raycaster();
+
+  private playing = false;
+  private loop = true;
+  private currentTime = 0;
+  private animClockTime = 0;
+  private lastFrameMs = 0;
+  private lastUiSyncMs = 0;
+  private frameId = 0;
+  private disposed = false;
+  private fountainBoost = 0;
+  private shakeIntensity = 0;
+  private audioEnergy = 0;
+  private lastSubIdForShake: string | null = null;
+
+  private camGoalPos: THREE.Vector3 | null = null;
+  private camGoalTarget: THREE.Vector3 | null = null;
+  private camGoalFov: number | null = null;
+
+  private recorder: MediaRecorder | null = null;
+  private recordCanvas: HTMLCanvasElement | null = null;
+  private recordCtx: CanvasRenderingContext2D | null = null;
+  private recordChunks: Blob[] = [];
+  private exportCancelled = false;
+  private isExporting = false;
+  private exportExt = 'webm';
+
+  private onResizeBound: () => void;
+  private onPointerDownBound: (e: PointerEvent) => void;
+  private onPointerMoveBound: (e: PointerEvent) => void;
+  private onPointerUpBound: () => void;
+  private onContextLostBound: (e: Event) => void;
+
+  constructor(container: HTMLElement, initialProject: StudioProject, callbacks: EngineCallbacks) {
+    this.container = container;
+    this.project = initialProject;
+    this.callbacks = callbacks;
+    this.isSoftwareGl = detectSoftwareGl();
+
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: !this.isSoftwareGl,
+      powerPreference: 'high-performance',
+      preserveDrawingBuffer: false,
+    });
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.maxAniso = this.renderer.capabilities.getMaxAnisotropy();
+
+    const width = container.clientWidth || window.innerWidth;
+    const height = container.clientHeight || window.innerHeight;
+    this.renderer.setSize(width, height);
+    container.appendChild(this.renderer.domElement);
+
+    this.scene = new THREE.Scene();
+    this.camera = new THREE.PerspectiveCamera(48, width / height, 0.2, 240);
+    this.camera.position.set(0.3, 3.0, 14.8);
+
+    this.pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = this.pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+
+    this.hemiLight = new THREE.HemisphereLight('#b5dcff', '#c99b72', 0.85);
+    this.scene.add(this.hemiLight);
+
+    this.keyLight = new THREE.DirectionalLight('#fff2d6', 2.2);
+    this.keyLight.position.set(16, 28, 18);
+    this.keyLight.castShadow = !this.isSoftwareGl;
+    this.keyLight.shadow.mapSize.width = 1024;
+    this.keyLight.shadow.mapSize.height = 1024;
+    this.keyLight.shadow.camera.near = 2;
+    this.keyLight.shadow.camera.far = 90;
+    const d = 24;
+    this.keyLight.shadow.camera.left = -d;
+    this.keyLight.shadow.camera.right = d;
+    this.keyLight.shadow.camera.top = d;
+    this.keyLight.shadow.camera.bottom = -d;
+    this.keyLight.shadow.bias = -0.0005;
+    this.keyLight.shadow.normalBias = 0.025;
+    this.scene.add(this.keyLight);
+
+    this.rimLight = new THREE.DirectionalLight('#9ec5ff', 0.65);
+    this.rimLight.position.set(-14, 12, -20);
+    this.scene.add(this.rimLight);
+
+    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    this.controls.enableDamping = !this.isSoftwareGl;
+    this.controls.dampingFactor = 0.07;
+    this.controls.maxPolarAngle = Math.PI * 0.485;
+    this.controls.minDistance = 3.5;
+    this.controls.maxDistance = 46;
+    this.controls.target.set(0, 1.85, -4);
+    this.controls.update();
+
+    this.controls.addEventListener('start', () => {
+      this.camGoalPos = null;
+      this.camGoalTarget = null;
+      this.camGoalFov = null;
+    });
+
+    this.raycaster.layers.set(1);
+
+    // Vehicles: yellow/blue taxi-bus + moto-taxi (wewa) + sedan taxi
+    this.minibus = createMinibus();
+    this.minibus.root.position.set(-3.5, 0, -5.8);
+    this.minibus.root.rotation.y = 0.14;
+    this.scene.add(this.minibus.root);
+
+    this.motoTaxi = createMotoTaxi();
+    this.motoTaxi.root.position.set(4.5, 0, -9.2);
+    this.scene.add(this.motoTaxi.root);
+
+    this.sedanCar = createSedanCar();
+    this.sedanCar.root.position.set(-6.0, 0, -18.5);
+    this.scene.add(this.sedanCar.root);
+
+    this.scene.add(this.sceneObjectsGroup);
+    this.scene.add(this.crowdGroup);
+    this.scene.add(this.particleGroup);
+
+    this.shockwaveRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.6, 1.1, 48),
+      new THREE.MeshBasicMaterial({ color: '#fde047', side: THREE.DoubleSide, transparent: true, opacity: 0, depthWrite: false })
+    );
+    this.shockwaveRing.rotation.x = -Math.PI / 2;
+    this.shockwaveRing.position.set(0, 0.06, 2);
+    this.shockwaveRing.visible = false;
+    this.scene.add(this.shockwaveRing);
+
+    // Instanced Rain Weather
+    const rainCount = 160;
+    this.rainMesh = new THREE.InstancedMesh(
+      new THREE.CylinderGeometry(0.016, 0.016, 0.9, 4),
+      new THREE.MeshBasicMaterial({ color: '#dbeafe', transparent: true, opacity: 0.55 }),
+      rainCount
+    );
+    this.rainMesh.frustumCulled = false;
+    for (let i = 0; i < rainCount; i++) {
+      this.rainPositions.push({
+        x: (Math.random() - 0.5) * 32,
+        y: Math.random() * 18,
+        z: -24 + Math.random() * 38,
+        s: 12 + Math.random() * 6,
+      });
+    }
+    this.rainMesh.visible = false;
+    this.scene.add(this.rainMesh);
+
+    // Instanced Wind Petals / Dust
+    const petalCount = 48;
+    this.petalMesh = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(0.18, 0.04, 0.14),
+      new THREE.MeshBasicMaterial({ color: '#fde047', transparent: true, opacity: 0.78 }),
+      petalCount
+    );
+    this.petalMesh.frustumCulled = false;
+    for (let i = 0; i < petalCount; i++) {
+      this.petalPositions.push({
+        x: (Math.random() - 0.5) * 30,
+        y: 0.8 + Math.random() * 9,
+        z: -22 + Math.random() * 34,
+        vx: 2.8 + Math.random() * 2.5,
+        p: Math.random() * Math.PI * 2,
+      });
+    }
+    this.petalMesh.visible = false;
+    this.scene.add(this.petalMesh);
+
+    this.syncProject(initialProject);
+    this.buildBackgroundCrowd();
+
+    if (!this.isSoftwareGl) {
+      this.renderer.compile(this.scene, this.camera);
+    }
+
+    this.onResizeBound = () => this.handleResize();
+    this.onPointerDownBound = (e) => this.handlePointerDown(e);
+    this.onPointerMoveBound = (e) => this.handlePointerMove(e);
+    this.onPointerUpBound = () => this.handlePointerUp();
+    this.onContextLostBound = (e) => e.preventDefault();
+
+    window.addEventListener('resize', this.onResizeBound);
+    this.renderer.domElement.addEventListener('pointerdown', this.onPointerDownBound);
+    window.addEventListener('pointermove', this.onPointerMoveBound);
+    window.addEventListener('pointerup', this.onPointerUpBound);
+    this.renderer.domElement.addEventListener('webglcontextlost', this.onContextLostBound);
+
+    this.lastFrameMs = performance.now();
+    this.tick();
+  }
+
+  private buildBackgroundCrowd() {
+    const specs: Partial<CharacterConfig>[] = [
+      { name: 'Passant 1', x: -8.6, z: -2.0, rotationY: 0.16, shirtColor: '#22c55e', pantsColor: '#1e293b', hairStyle: 'afro', skinColor: '#9c633e', animation: 'idle', expression: 'happy' },
+      { name: 'Passant 2', x: 8.7, z: -4.2, rotationY: -0.35, shirtColor: '#f43f5e', pantsColor: '#334155', hairStyle: 'braids', skinColor: '#7a492c', animation: 'talk', expression: 'curious' },
+      { name: 'Passant 3', x: -8.9, z: -18.5, rotationY: 1.4, shirtColor: '#38bdf8', pantsColor: '#1e3a8a', hairStyle: 'flattop', skinColor: '#b5784d', animation: 'walk', expression: 'curious' },
+      { name: 'Passant 4', x: 8.8, z: -21.0, rotationY: -1.3, shirtColor: '#fb923c', pantsColor: '#18181b', hairStyle: 'dreads', skinColor: '#6f4226', animation: 'dance', expression: 'happy' },
+    ];
+    specs.forEach((s, idx) => {
+      const cfg: CharacterConfig = {
+        id: `crowd-${idx}`,
+        name: s.name || `Passant ${idx}`,
+        x: s.x ?? 0,
+        z: s.z ?? -10,
+        rotationY: s.rotationY ?? 0,
+        walkSpeed: 0,
+        scale: 0.94,
+        skinColor: s.skinColor ?? '#a86e44',
+        hairColor: '#23160f',
+        hairStyle: s.hairStyle ?? 'fade_top',
+        hat: 'none',
+        glasses: 'none',
+        prop: 'none',
+        shirtColor: s.shirtColor ?? '#38bdf8',
+        shirtAccentColor: '#ffffff',
+        shirtPattern: idx % 2 === 0 ? 'solid' : 'stripes',
+        pantsColor: s.pantsColor ?? '#334155',
+        shoeColor: '#d4d4d8',
+        animation: s.animation ?? 'idle',
+        expression: s.expression ?? 'happy',
+        actionClips: [],
+      };
+      const rig = createCharacterRig(cfg, this.maxAniso, idx + 12);
+      rig.hitbox.visible = false;
+      rig.hitbox.layers.set(2);
+      this.crowdRigs.push(rig);
+      this.crowdGroup.add(rig.root);
+    });
+  }
+
+  private getEffectiveCharacterState(cfg: CharacterConfig, activeScene?: SceneItem): SceneCharacterState {
+    if (activeScene?.characterStates) {
+      const local = activeScene.characterStates[cfg.id];
+      if (local) return local;
+      return {
+        x: cfg.x,
+        z: cfg.z,
+        rotationY: cfg.rotationY,
+        walkSpeed: cfg.walkSpeed,
+        scale: cfg.scale,
+        animation: cfg.animation,
+        expression: cfg.expression,
+        visible: false,
+      };
+    }
+    return {
+      x: cfg.x,
+      z: cfg.z,
+      rotationY: cfg.rotationY,
+      walkSpeed: cfg.walkSpeed,
+      scale: cfg.scale,
+      animation: cfg.animation,
+      expression: cfg.expression,
+      visible: true,
+    };
+  }
+
+  public syncProject(project: StudioProject) {
+    this.project = project;
+    this.audio.setSettings(project.audioEnabled, project.audioVolume);
+
+    const activeScene = this.resolveActiveScene(this.currentTime);
+    const activePreset = activeScene?.scenePreset ?? project.scenePreset;
+    const activeMood = activeScene?.lighting ?? project.lighting;
+    const activeWeather = activeScene?.weather ?? project.weather;
+    const isIndoor = INDOOR_PRESETS.has(activePreset);
+    const isTraffic = TRAFFIC_PRESETS.has(activePreset);
+
+    this.crowdGroup.visible = !this.modelingMode && isTraffic && (activeScene?.crowdEnabled ?? project.crowdEnabled);
+    this.minibus.root.visible = !this.modelingMode && isTraffic && (activeScene?.busEnabled ?? project.busEnabled);
+    this.motoTaxi.root.visible = !this.modelingMode && isTraffic && (activeScene?.motoEnabled ?? project.motoEnabled);
+    this.sedanCar.root.visible = !this.modelingMode && isTraffic && (activeScene?.carEnabled ?? project.carEnabled);
+    this.rainMesh.visible = !this.modelingMode && !isIndoor && activeWeather === 'rain';
+    this.petalMesh.visible = !this.modelingMode && !isIndoor && activeWeather === 'wind';
+
+    if (this.currentPreset !== activePreset) {
+      if (this.envRig) {
+        this.scene.remove(this.envRig.root);
+        this.envRig.dispose();
+      }
+      this.envRig = this.buildEnvForPreset(activePreset);
+      this.scene.add(this.envRig.root);
+      this.currentPreset = activePreset;
+    }
+
+    this.syncSceneObjects(project.sceneObjects || []);
+
+    if (this.currentMood !== activeMood) {
+      this.applyLightingMood(activeMood);
+      this.currentMood = activeMood;
+    }
+
+    const incomingIds = new Set(project.characters.map((c) => c.id));
+    for (const [id, rig] of this.characters.entries()) {
+      if (!incomingIds.has(id)) {
+        this.scene.remove(rig.root);
+        disposeCharacterRig(rig);
+        this.characters.delete(id);
+      }
+    }
+
+    project.characters.forEach((cfg, idx) => {
+      const eff = this.getEffectiveCharacterState(cfg, activeScene);
+      const existing = this.characters.get(cfg.id);
+      if (existing) {
+        const needsRebuild =
+          existing.config.skinColor !== cfg.skinColor ||
+          existing.config.hairColor !== cfg.hairColor ||
+          existing.config.hairStyle !== cfg.hairStyle ||
+          existing.config.hat !== cfg.hat ||
+          existing.config.glasses !== cfg.glasses ||
+          existing.config.prop !== cfg.prop ||
+          existing.config.shirtColor !== cfg.shirtColor ||
+          existing.config.shirtAccentColor !== cfg.shirtAccentColor ||
+          existing.config.shirtPattern !== cfg.shirtPattern ||
+          existing.config.customShirtDataUrl !== cfg.customShirtDataUrl ||
+          existing.config.pantsColor !== cfg.pantsColor ||
+          existing.config.shoeColor !== cfg.shoeColor;
+
+        if (needsRebuild) {
+          this.scene.remove(existing.root);
+          disposeCharacterRig(existing);
+          const rebuilt = createCharacterRig(cfg, this.maxAniso, idx);
+          rebuilt.root.position.set(eff.x, 0, eff.z);
+          rebuilt.root.rotation.y = eff.rotationY;
+          rebuilt.root.scale.setScalar(eff.scale);
+          rebuilt.root.visible = eff.visible;
+          rebuilt.selectionRing.visible = eff.visible && this.shouldShowSelectionRing(cfg.id);
+          this.scene.add(rebuilt.root);
+          this.characters.set(cfg.id, rebuilt);
+        } else {
+          existing.config = cfg;
+          existing.root.visible = eff.visible;
+          existing.root.scale.setScalar(eff.scale);
+          existing.selectionRing.visible = eff.visible && this.shouldShowSelectionRing(cfg.id);
+          if (!this.playing && this.draggingCharId !== cfg.id) {
+            existing.root.position.x = eff.x;
+            existing.root.position.z = eff.z;
+            existing.root.rotation.y = eff.rotationY;
+          }
+        }
+      } else {
+        const created = createCharacterRig(cfg, this.maxAniso, idx);
+        created.root.position.set(eff.x, 0, eff.z);
+        created.root.rotation.y = eff.rotationY;
+        created.root.scale.setScalar(eff.scale);
+        created.root.visible = eff.visible;
+        created.selectionRing.visible = eff.visible && this.shouldShowSelectionRing(cfg.id);
+        this.scene.add(created.root);
+        this.characters.set(cfg.id, created);
+      }
+    });
+  }
+
+  private applyLightingMood(mood: LightingMood) {
+    if (this.skyTex) this.skyTex.dispose();
+    this.skyTex = createSkyGradientTexture(mood);
+    this.scene.background = this.skyTex;
+
+    if (mood === 'sun') {
+      this.scene.fog = new THREE.Fog('#c9e4ff', 38, 128);
+      this.hemiLight.color.set('#b7ddff');
+      this.hemiLight.groundColor.set('#c4a47c');
+      this.hemiLight.intensity = 0.92;
+      this.keyLight.color.set('#fff5dc');
+      this.keyLight.intensity = 2.3;
+      this.keyLight.position.set(16, 28, 18);
+      this.rimLight.color.set('#a3cfff');
+      this.rimLight.intensity = 0.6;
+      this.renderer.toneMappingExposure = 1.08;
+    } else if (mood === 'golden') {
+      this.scene.fog = new THREE.Fog('#f4d2a1', 34, 118);
+      this.hemiLight.color.set('#ffe2b0');
+      this.hemiLight.groundColor.set('#9c6e46');
+      this.hemiLight.intensity = 0.78;
+      this.keyLight.color.set('#ffc373');
+      this.keyLight.intensity = 2.6;
+      this.keyLight.position.set(24, 13, 14);
+      this.rimLight.color.set('#ffdda6');
+      this.rimLight.intensity = 0.75;
+      this.renderer.toneMappingExposure = 1.05;
+    } else if (mood === 'sunset') {
+      this.scene.fog = new THREE.Fog('#c97a6e', 28, 108);
+      this.hemiLight.color.set('#e29285');
+      this.hemiLight.groundColor.set('#4c3045');
+      this.hemiLight.intensity = 0.72;
+      this.keyLight.color.set('#ff9b66');
+      this.keyLight.intensity = 2.1;
+      this.keyLight.position.set(-22, 9, 12);
+      this.rimLight.color.set('#c084fc');
+      this.rimLight.intensity = 0.85;
+      this.renderer.toneMappingExposure = 1.0;
+    } else {
+      this.scene.fog = new THREE.Fog('#131d3b', 22, 95);
+      this.hemiLight.color.set('#3b518c');
+      this.hemiLight.groundColor.set('#141826');
+      this.hemiLight.intensity = 0.65;
+      this.keyLight.color.set('#93c5fd');
+      this.keyLight.intensity = 1.15;
+      this.keyLight.position.set(12, 22, 16);
+      this.rimLight.color.set('#f59e0b');
+      this.rimLight.intensity = 0.9;
+      this.renderer.toneMappingExposure = 1.15;
+    }
+
+    if (this.envRig) {
+      const isNight = mood === 'night';
+      const isInterior = this.currentPreset ? INDOOR_PRESETS.has(this.currentPreset) : false;
+      const isFestive = this.currentPreset === 'fete_nuit';
+      const lampIntensity = isNight ? 1.8 : isFestive ? 1.45 : isInterior ? 0.95 : mood === 'sunset' ? 0.9 : 0.28;
+      for (const lm of this.envRig.lampLights) lm.emissiveIntensity = lampIntensity;
+    }
+  }
+
+  public async preloadMediaBlob(mediaId: string, blob: Blob) {
+    return this.audio.decodeAndCacheBlob(mediaId, blob);
+  }
+
+  private buildEnvForPreset(preset: ScenePresetId): EnvironmentRig {
+    if (isExtraPreset(preset)) {
+      return createExtraEnvironment(preset, this.maxAniso);
+    }
+    if (preset === 'classe' || preset === 'salon' || preset === 'concert' || preset === 'foot') {
+      return createSpecialEnvironment(preset, this.maxAniso);
+    }
+    return createEnvironment(preset, this.maxAniso);
+  }
+
+  private syncSceneObjects(objects: SceneObject[]) {
+    const incoming = new Set(objects.map((o) => o.id));
+    for (const [id, rig] of this.sceneObjects.entries()) {
+      if (!incoming.has(id)) {
+        this.sceneObjectsGroup.remove(rig.root);
+        rig.dispose();
+        this.sceneObjects.delete(id);
+      }
+    }
+    for (const obj of objects) {
+      const existing = this.sceneObjects.get(obj.id);
+      if (existing) {
+        if (existing.data.type !== obj.type) {
+          this.sceneObjectsGroup.remove(existing.root);
+          existing.dispose();
+          const rebuilt = createSceneObjectRig(obj);
+          rebuilt.ring.visible = this.shouldShowObjectRing(obj.id);
+          this.sceneObjectsGroup.add(rebuilt.root);
+          this.sceneObjects.set(obj.id, rebuilt);
+        } else {
+          existing.data = obj;
+          if (this.draggingObjectId !== obj.id) {
+            existing.root.position.set(obj.x, obj.y, obj.z);
+          }
+          existing.root.rotation.y = obj.rotationY;
+          existing.root.scale.setScalar(obj.scale);
+          existing.colorMat.color.set(obj.color);
+          existing.ring.visible = this.shouldShowObjectRing(obj.id);
+        }
+      } else {
+        const created = createSceneObjectRig(obj);
+        created.ring.visible = this.shouldShowObjectRing(obj.id);
+        this.sceneObjectsGroup.add(created.root);
+        this.sceneObjects.set(obj.id, created);
+      }
+    }
+  }
+
+  private shouldShowSelectionRing(id: string): boolean {
+    return !this.renderMode && !this.isExporting && id === this.selectedId;
+  }
+
+  private shouldShowObjectRing(id: string): boolean {
+    return !this.renderMode && !this.isExporting && id === this.selectedObjectId;
+  }
+
+  private updateSelectionRingVisibility() {
+    for (const [cid, rig] of this.characters.entries()) {
+      rig.selectionRing.visible = this.shouldShowSelectionRing(cid);
+    }
+    for (const [oid, rig] of this.sceneObjects.entries()) {
+      rig.ring.visible = this.shouldShowObjectRing(oid);
+    }
+  }
+
+  public setRenderMode(enabled: boolean) {
+    this.renderMode = enabled;
+    if (enabled) {
+      this.dragMode = false;
+      this.draggingCharId = null;
+      this.draggingObjectId = null;
+      this.controls.enabled = true;
+    }
+    this.updateSelectionRingVisibility();
+  }
+
+  public setSelectedCharacter(id: string | null) {
+    this.selectedId = id;
+    if (id) this.selectedObjectId = null;
+    this.updateSelectionRingVisibility();
+  }
+
+  public setSelectedSceneObject(id: string | null) {
+    this.selectedObjectId = id;
+    if (id) this.selectedId = null;
+    this.updateSelectionRingVisibility();
+  }
+
+  public playCountdownBeep(isGo = false) {
+    this.audio.playCountdownBeep(isGo);
+  }
+
+  public previewSfx(sfxId: SfxId) {
+    this.audio.playSfx(sfxId, 0.85);
+  }
+
+  public stopAllAudio() {
+    this.audio.stopAllClips();
+    this.audio.resetSfxTriggers();
+    this.audio.setPlaying(false);
+  }
+
+  public focusCharacter(id: string) {
+    const rig = this.characters.get(id);
+    if (!rig) return;
+    const p = rig.root.position;
+    this.goToCameraPreset([p.x + 0.6, 2.35, p.z + 5.2], [p.x, 1.8, p.z], 40);
+  }
+
+  public focusSceneObject(id: string) {
+    const rig = this.sceneObjects.get(id);
+    if (!rig) return;
+    rig.root.updateWorldMatrix(true, true);
+    const bounds = new THREE.Box3().setFromObject(rig.root);
+    const center = bounds.getCenter(new THREE.Vector3());
+    const size = bounds.getSize(new THREE.Vector3());
+    const distance = Math.max(size.x, size.y, size.z, 1) * 1.7 + 2;
+    this.goToCameraPreset(
+      [center.x + distance * 0.55, center.y + distance * 0.32, center.z + distance],
+      [center.x, center.y, center.z],
+      42
+    );
+  }
+
+  public setModelingView(view: ModelingView) {
+    const selectedObject = this.selectedObjectId
+      ? this.sceneObjects.get(this.selectedObjectId)
+      : undefined;
+    const target = selectedObject
+      ? new THREE.Vector3(selectedObject.root.position.x, 0, selectedObject.root.position.z)
+      : new THREE.Vector3(0, 0, -4);
+    const offsets: Record<ModelingView, [number, number, number]> = {
+      perspective: [14, 11, 17],
+      top: [0, 24, 0],
+      front: [0, 4.5, 20],
+      side: [20, 4.5, 0],
+    };
+    const offset = offsets[view];
+    this.goToCameraPreset(
+      [target.x + offset[0], target.y + offset[1], target.z + offset[2]],
+      [target.x, target.y, target.z],
+      48
+    );
+    if (view === 'top') this.camera.up.set(0, 0, -1);
+    this.controls.update();
+  }
+
+  public setModelingMode(enabled: boolean) {
+    this.modelingMode = enabled;
+    if (enabled) {
+      if (this.playing) this.setPlaying(false);
+      this.camGoalPos = null;
+      this.camGoalTarget = null;
+      this.camGoalFov = null;
+    }
+  }
+
+  public setDragMode(enabled: boolean) {
+    this.dragMode = enabled;
+    this.controls.enabled = !enabled;
+  }
+
+  public setPlaying(playing: boolean) {
+    this.playing = playing;
+    this.audio.setPlaying(playing);
+    this.audio.syncClips(this.project.audioClips || [], this.currentTime, playing);
+    this.callbacks.onPlayingChange(playing);
+  }
+
+  public setLoop(loop: boolean) {
+    this.loop = loop;
+  }
+
+  public seek(time: number) {
+    this.currentTime = Math.max(0, Math.min(this.project.duration, time));
+    this.audio.stopAllClips();
+    if (this.playing) {
+      this.audio.syncClips(this.project.audioClips || [], this.currentTime, true);
+    }
+    this.callbacks.onTimeUpdate(this.currentTime);
+    if (this.project.autoCamera && !this.modelingMode) {
+      this.applyCameraKeyframes(this.currentTime, true);
+    }
+  }
+
+  public getCameraSnapshot(): { position: [number, number, number]; target: [number, number, number]; fov: number } {
+    return {
+      position: [Number(this.camera.position.x.toFixed(2)), Number(this.camera.position.y.toFixed(2)), Number(this.camera.position.z.toFixed(2))],
+      target: [Number(this.controls.target.x.toFixed(2)), Number(this.controls.target.y.toFixed(2)), Number(this.controls.target.z.toFixed(2))],
+      fov: Math.round(this.camera.fov),
+    };
+  }
+
+  public goToCameraPreset(pos: [number, number, number], target: [number, number, number], fov = 48) {
+    this.camera.up.set(0, 1, 0);
+    this.camGoalPos = new THREE.Vector3(pos[0], pos[1], pos[2]);
+    this.camGoalTarget = new THREE.Vector3(target[0], target[1], target[2]);
+    this.camGoalFov = fov;
+  }
+
+  public triggerCameraShake(amount = 0.25) {
+    if (this.project.cameraShakeEnabled) {
+      this.shakeIntensity = Math.max(this.shakeIntensity, amount);
+    }
+  }
+
+  public triggerHorn() {
+    this.minibus.hornFlash = 1.0;
+    this.triggerCameraShake(0.22);
+    this.audio.playHorn();
+  }
+
+  public triggerConfetti() {
+    this.audio.playPop();
+    const colors = ['#facc15', '#f97316', '#ec4899', '#38bdf8', '#22c55e', '#a855f7'];
+    const geo = new THREE.BoxGeometry(0.18, 0.06, 0.18);
+    for (let i = 0; i < 42; i++) {
+      const mat = new THREE.MeshStandardMaterial({ color: colors[i % colors.length], roughness: 0.4 });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set((Math.random() - 0.5) * 6, 1.8 + Math.random() * 1.4, 1.5 + (Math.random() - 0.5) * 3.5);
+      this.particleGroup.add(mesh);
+      this.particles.push({
+        mesh,
+        vel: new THREE.Vector3((Math.random() - 0.5) * 6, 4.2 + Math.random() * 3.8, (Math.random() - 0.5) * 5),
+        rotVel: new THREE.Vector3(Math.random() * 8, Math.random() * 8, Math.random() * 8),
+        life: 0,
+        maxLife: 2.2 + Math.random() * 0.8,
+        gravity: 9.2,
+      });
+    }
+  }
+
+  public triggerFountainSplash() {
+    this.fountainBoost = 1.8;
+    this.audio.playSplash();
+    const geo = new THREE.SphereGeometry(0.12, 8, 6);
+    const mat = new THREE.MeshBasicMaterial({ color: '#bae6fd', transparent: true, opacity: 0.88 });
+    for (let i = 0; i < 24; i++) {
+      const a = (i / 24) * Math.PI * 2;
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(Math.cos(a) * 1.6, 1.3, -13 + Math.sin(a) * 1.6);
+      this.particleGroup.add(mesh);
+      this.particles.push({
+        mesh,
+        vel: new THREE.Vector3(Math.cos(a) * (1.8 + Math.random()), 4.5 + Math.random() * 2.5, Math.sin(a) * (1.8 + Math.random())),
+        rotVel: new THREE.Vector3(0, 0, 0),
+        life: 0,
+        maxLife: 1.3,
+        gravity: 11.5,
+      });
+    }
+  }
+
+  public triggerShockwave() {
+    this.shockwaveAge = 0;
+    this.shockwaveRing.visible = true;
+    this.triggerCameraShake(0.32);
+    this.audio.playPop();
+    for (const rig of this.characters.values()) {
+      rig.bounceVelocity = 5.4;
+      rig.waveBoost = 1.0;
+    }
+  }
+
+  private getExportDimensions(): { w: number; h: number } {
+    const isVertical = this.project.format === '9:16';
+    const want1080 = this.project.exportQuality === '1080p' && !this.isSoftwareGl;
+    if (want1080) {
+      return isVertical ? { w: 1080, h: 1920 } : { w: 1920, h: 1080 };
+    }
+    return isVertical ? { w: 720, h: 1280 } : { w: 1280, h: 720 };
+  }
+
+  private enterExportResolution(w: number, h: number) {
+    this.renderer.setPixelRatio(1);
+    this.renderer.setSize(w, h, false);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+  }
+
+  private exitExportResolution() {
+    if (this.disposed) return;
+    const width = this.container.clientWidth || window.innerWidth;
+    const height = this.container.clientHeight || window.innerHeight;
+    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
+    this.renderer.setSize(width, height, true);
+    this.camera.aspect = width / height;
+    this.camera.updateProjectionMatrix();
+  }
+
+  public capturePng(): string {
+    const { w, h } = this.getExportDimensions();
+    const prevExporting = this.isExporting;
+    this.isExporting = true;
+    this.updateSelectionRingVisibility();
+    this.enterExportResolution(w, h);
+    this.renderer.render(this.scene, this.camera);
+    const out = this.composeExportFrame(w, h);
+    const dataUrl = out.toDataURL('image/png');
+    this.isExporting = prevExporting;
+    if (!this.isExporting) this.exitExportResolution();
+    this.updateSelectionRingVisibility();
+    this.renderer.render(this.scene, this.camera);
+    return dataUrl;
+  }
+
+  public captureThumbnail(titleText?: string): string {
+    const { w, h } = this.getExportDimensions();
+    const prevExporting = this.isExporting;
+    this.isExporting = true;
+    this.updateSelectionRingVisibility();
+    this.enterExportResolution(w, h);
+    this.renderer.render(this.scene, this.camera);
+    const out = this.composeExportFrame(w, h);
+    if (titleText && titleText.trim()) {
+      const ctx = out.getContext('2d');
+      if (ctx) {
+        const uiScale = this.project.format === '9:16' ? w / 720 : h / 720;
+        ctx.save();
+        const grad = ctx.createLinearGradient(0, h * 0.65, 0, h);
+        grad.addColorStop(0, 'rgba(0,0,0,0)');
+        grad.addColorStop(1, 'rgba(0,0,0,0.72)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, h * 0.65, w, h * 0.35);
+        ctx.font = `900 ${Math.round(58 * uiScale)}px "Bricolage Grotesque", sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.lineJoin = 'round';
+        ctx.lineWidth = Math.round(12 * uiScale);
+        ctx.strokeStyle = '#09090b';
+        ctx.strokeText(titleText.trim().slice(0, 28), w / 2, h * 0.84);
+        ctx.fillStyle = '#fde047';
+        ctx.fillText(titleText.trim().slice(0, 28), w / 2, h * 0.84);
+        ctx.restore();
+      }
+    }
+    const dataUrl = out.toDataURL('image/png');
+    this.isExporting = prevExporting;
+    if (!this.isExporting) this.exitExportResolution();
+    this.updateSelectionRingVisibility();
+    this.renderer.render(this.scene, this.camera);
+    return dataUrl;
+  }
+
+  public static isMp4Supported(): boolean {
+    if (typeof MediaRecorder === 'undefined') return false;
+    return (
+      MediaRecorder.isTypeSupported('video/mp4;codecs=avc1.42E01E,mp4a.40.2') ||
+      MediaRecorder.isTypeSupported('video/mp4')
+    );
+  }
+
+  public startVideoExport(preferMp4 = true) {
+    if (this.isExporting) return;
+    this.isExporting = true;
+    this.exportCancelled = false;
+    this.recordChunks = [];
+    this.audio.resetSfxTriggers();
+    this.updateSelectionRingVisibility();
+
+    const { w, h } = this.getExportDimensions();
+    const is1080 = this.project.exportQuality === '1080p' && !this.isSoftwareGl;
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    this.recordCanvas = canvas;
+    this.recordCtx = canvas.getContext('2d', { alpha: false });
+    if (this.recordCtx) {
+      this.recordCtx.imageSmoothingEnabled = true;
+      this.recordCtx.imageSmoothingQuality = 'high';
+    }
+
+    // Render WebGL at exact native output resolution so there is zero upscaling blur
+    this.enterExportResolution(w, h);
+
+    const fps = is1080 ? 24 : 30;
+    const stream = canvas.captureStream(fps);
+    if (this.project.audioEnabled) {
+      const audioTrack = this.audio.getStreamTrack();
+      if (audioTrack) stream.addTrack(audioTrack);
+    }
+
+    const mimeCandidates = preferMp4
+      ? [
+          'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+          'video/mp4',
+          'video/webm;codecs=vp8',
+          'video/webm;codecs=vp9',
+          'video/webm',
+        ]
+      : ['video/webm;codecs=vp8', 'video/webm;codecs=vp9', 'video/webm', 'video/mp4'];
+    const mimeType =
+      mimeCandidates.find((m) => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(m)) ||
+      'video/webm';
+    this.exportExt = mimeType.includes('mp4') ? 'mp4' : 'webm';
+    const videoBitsPerSecond = is1080 ? 8_000_000 : 5_500_000;
+
+    try {
+      this.recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond });
+    } catch {
+      try {
+        this.recorder = new MediaRecorder(stream);
+      } catch {
+        this.isExporting = false;
+        this.exitExportResolution();
+        this.updateSelectionRingVisibility();
+        this.callbacks.onExportError?.('Votre navigateur ne prend pas en charge l’enregistrement vidéo.');
+        return;
+      }
+    }
+
+    this.recorder.ondataavailable = (ev) => {
+      if (ev.data && ev.data.size > 0) this.recordChunks.push(ev.data);
+    };
+
+    this.recorder.onerror = () => {
+      this.exportCancelled = true;
+      this.isExporting = false;
+      this.setPlaying(false);
+      this.exitExportResolution();
+      this.updateSelectionRingVisibility();
+      this.callbacks.onExportError?.('Erreur d’enregistrement. Essayez le mode 720p Fluide.');
+    };
+
+    this.recorder.onstop = () => {
+      const wasCancelled = this.exportCancelled;
+      this.isExporting = false;
+      this.setPlaying(false);
+      this.exitExportResolution();
+      this.updateSelectionRingVisibility();
+      this.callbacks.onExportProgress?.(1);
+      if (!wasCancelled && this.recordChunks.length > 0) {
+        const blob = new Blob(this.recordChunks, { type: mimeType });
+        const safeName = this.project.title.toLowerCase().replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '') || 'neobloc-video';
+        this.callbacks.onExportComplete?.(blob, `${safeName}.${this.exportExt}`);
+      }
+      this.recordCanvas = null;
+      this.recordCtx = null;
+      this.recorder = null;
+    };
+
+    this.currentTime = 0;
+    this.renderer.render(this.scene, this.camera);
+    this.composeExportFrame(w, h);
+    this.setPlaying(true);
+    this.recorder.start(400);
+  }
+
+  public cancelExport() {
+    this.exportCancelled = true;
+    if (this.recorder && this.recorder.state !== 'inactive') {
+      this.recorder.stop();
+    } else {
+      this.isExporting = false;
+      this.setPlaying(false);
+      this.exitExportResolution();
+      this.updateSelectionRingVisibility();
+    }
+  }
+
+  private getActiveSubtitle(): SubtitleItem | undefined {
+    return this.project.subtitles.find((s) => this.currentTime >= s.start && this.currentTime <= s.end);
+  }
+
+  private computeBubbleProjection(activeSub?: SubtitleItem): BubbleScreenProjection | null {
+    if (this.project.bubblesEnabled === false) return null;
+    if (!activeSub || !activeSub.showBubble || !activeSub.speakerId || !activeSub.text.trim()) return null;
+    const rig = this.characters.get(activeSub.speakerId);
+    if (!rig || !rig.root.visible) return null;
+    _headVec.set(rig.root.position.x, rig.bodyPivot.position.y + 3.05 * rig.root.scale.y, rig.root.position.z);
+    _headVec.project(this.camera);
+    if (_headVec.z > 1) return null;
+    const x = (_headVec.x + 1) / 2;
+    const y = (-_headVec.y + 1) / 2;
+    const progress = Math.min(1, Math.max(0, (this.currentTime - activeSub.start) / 0.25));
+    return {
+      visible: x > 0.02 && x < 0.98 && y > 0.04 && y < 0.92,
+      x,
+      y,
+      text: activeSub.text,
+      speakerName: rig.config.name,
+      progress,
+    };
+  }
+
+  private composeExportFrame(targetW?: number, targetH?: number): HTMLCanvasElement {
+    const src = this.renderer.domElement;
+    const isVertical = this.project.format === '9:16';
+    const fallback = this.getExportDimensions();
+    const canvas = this.recordCanvas || document.createElement('canvas');
+    if (!this.recordCanvas) {
+      canvas.width = targetW ?? fallback.w;
+      canvas.height = targetH ?? fallback.h;
+    }
+    const ctx = this.recordCtx || canvas.getContext('2d')!;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    const cw = canvas.width;
+    const ch = canvas.height;
+    const uiScale = isVertical ? cw / 720 : ch / 720;
+    const srcRatio = src.width / src.height;
+    const dstRatio = cw / ch;
+
+    let sx = 0;
+    let sy = 0;
+    let sw = src.width;
+    let sh = src.height;
+    if (Math.abs(srcRatio - dstRatio) > 0.005) {
+      if (srcRatio > dstRatio) {
+        sw = src.height * dstRatio;
+        sx = (src.width - sw) / 2;
+      } else {
+        sh = src.width / dstRatio;
+        sy = (src.height - sh) / 2;
+      }
+    }
+
+    // Apply visual color filter to exported video frame
+    const cssFilter = buildCssFilter(this.project);
+    ctx.save();
+    ctx.filter = cssFilter || 'none';
+    ctx.drawImage(src, sx, sy, sw, sh, 0, 0, cw, ch);
+    ctx.restore();
+
+    // Optional cinema vignette overlay
+    const vig = this.project.vignette ?? 0;
+    if (vig > 0.02) {
+      const grad = ctx.createRadialGradient(cw / 2, ch / 2, Math.min(cw, ch) * 0.28, cw / 2, ch / 2, Math.max(cw, ch) * 0.68);
+      grad.addColorStop(0, 'rgba(0,0,0,0)');
+      grad.addColorStop(1, `rgba(0,0,0,${Math.min(0.82, vig)})`);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, cw, ch);
+    }
+
+    const activeSub = this.getActiveSubtitle();
+
+    // Draw scene transition overlay on exported video
+    const trState = this.computeTransitionState();
+    if (trState.amount > 0.01 && trState.type !== 'none') {
+      if (trState.type === 'fade') {
+        ctx.fillStyle = `rgba(0,0,0,${trState.amount})`;
+        ctx.fillRect(0, 0, cw, ch);
+      } else if (trState.type === 'flash') {
+        ctx.fillStyle = `rgba(255,255,255,${trState.amount * 0.9})`;
+        ctx.fillRect(0, 0, cw, ch);
+      } else if (trState.type === 'slide') {
+        ctx.fillStyle = `rgba(11,13,17,${trState.amount * 0.85})`;
+        ctx.fillRect(0, 0, cw * trState.amount, ch);
+      }
+    }
+
+    // Draw 3D comic speech bubble on export canvas (only if enabled globally)
+    const bubble = this.computeBubbleProjection(activeSub);
+    if (bubble && bubble.visible) {
+      const fullX = bubble.x * src.width;
+      const fullY = bubble.y * src.height;
+      const bx = ((fullX - sx) / sw) * cw;
+      const by = ((fullY - sy) / sh) * ch;
+      if (bx > 30 * uiScale && bx < cw - 30 * uiScale && by > 30 * uiScale && by < ch - 80 * uiScale) {
+        ctx.save();
+        ctx.translate(bx, by);
+        const pop = 0.75 + 0.25 * Math.min(1, bubble.progress * 1.4);
+        ctx.scale(pop, pop);
+        ctx.font = `700 ${Math.round(24 * uiScale)}px "Plus Jakarta Sans", sans-serif`;
+        const label = bubble.text.length > 34 ? `${bubble.text.slice(0, 32)}…` : bubble.text;
+        const tw = ctx.measureText(label).width;
+        const bw = tw + 34 * uiScale;
+        const bh = 50 * uiScale;
+        const tailOffset = 14 * uiScale;
+        ctx.fillStyle = '#ffffff';
+        ctx.strokeStyle = '#111827';
+        ctx.lineWidth = Math.max(2, 3.5 * uiScale);
+        ctx.beginPath();
+        ctx.roundRect(-bw / 2, -bh - tailOffset, bw, bh, 18 * uiScale);
+        ctx.fill();
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(-10 * uiScale, -tailOffset - 2 * uiScale);
+        ctx.lineTo(0, 0);
+        ctx.lineTo(10 * uiScale, -tailOffset - 2 * uiScale);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#111827';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(label, 0, -bh / 2 - tailOffset);
+        ctx.restore();
+      }
+    }
+
+    // Draw active subtitle (only if enabled globally)
+    if (this.project.subtitlesEnabled !== false && activeSub && activeSub.text.trim()) {
+      const span = Math.max(0.2, activeSub.end - activeSub.start);
+      const frac = Math.min(1, Math.max(0, (this.currentTime - activeSub.start) / span));
+      const popScale = 0.85 + 0.15 * Math.min(1, (this.currentTime - activeSub.start) / 0.18);
+      const posY = this.project.subtitlePositionY ?? activeSub.positionY;
+      const y = (posY / 100) * ch;
+      const subScale = this.project.subtitleScale ?? 1.0;
+
+      ctx.save();
+      ctx.translate(cw / 2, y);
+      ctx.scale(popScale * subScale, popScale * subScale);
+      const fontSize = Math.round((isVertical ? 52 : 50) * uiScale);
+      ctx.font = `800 ${fontSize}px "Bricolage Grotesque", sans-serif`;
+      ctx.textBaseline = 'middle';
+
+      if (activeSub.style === 'banner') {
+        const mw = ctx.measureText(activeSub.text).width + 52 * uiScale;
+        ctx.fillStyle = 'rgba(10, 12, 18, 0.88)';
+        ctx.beginPath();
+        ctx.roundRect(-mw / 2, -40 * uiScale, mw, 80 * uiScale, 16 * uiScale);
+        ctx.fill();
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#fde047';
+        ctx.fillText(activeSub.text, 0, 0);
+      } else if (activeSub.karaoke) {
+        const words = activeSub.text.split(/\s+/).filter(Boolean);
+        const activeIdx = Math.min(words.length - 1, Math.floor(frac * words.length));
+        const spaceW = ctx.measureText(' ').width;
+        const widths = words.map((w) => ctx.measureText(w).width);
+        const totalW = widths.reduce((a, b) => a + b, 0) + spaceW * Math.max(0, words.length - 1);
+        let curX = -totalW / 2;
+        ctx.textAlign = 'left';
+        ctx.lineJoin = 'round';
+        ctx.lineWidth = Math.round(10 * uiScale);
+        words.forEach((word, i) => {
+          const isCurr = i === activeIdx;
+          ctx.strokeStyle = activeSub.style === 'cyan-glow' ? '#082f49' : '#09090b';
+          ctx.strokeText(word, curX, isCurr ? -5 * uiScale : 0);
+          ctx.fillStyle = isCurr
+            ? '#f59e0b'
+            : activeSub.style === 'white-pop'
+            ? '#ffffff'
+            : activeSub.style === 'cyan-glow'
+            ? '#67e8f9'
+            : '#fde047';
+          ctx.fillText(word, curX, isCurr ? -5 * uiScale : 0);
+          curX += widths[i] + spaceW;
+        });
+      } else {
+        ctx.textAlign = 'center';
+        ctx.lineWidth = Math.round(10 * uiScale);
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = activeSub.style === 'cyan-glow' ? '#082f49' : '#09090b';
+        ctx.strokeText(activeSub.text, 0, 0);
+        ctx.fillStyle = activeSub.style === 'white-pop' ? '#ffffff' : activeSub.style === 'cyan-glow' ? '#67e8f9' : '#fde047';
+        ctx.fillText(activeSub.text, 0, 0);
+      }
+      ctx.restore();
+    }
+
+    return canvas;
+  }
+
+  private spawnVfxBurst(vfx: VfxClip, x: number, y: number, z: number) {
+    const intensity = Math.max(0.3, Math.min(1.5, vfx.intensity || 1));
+    if (vfx.type === 'lightning') {
+      this.lightningFlash = 0.85 * intensity;
+      this.triggerCameraShake(0.24 * intensity);
+      return;
+    }
+    if (vfx.type === 'confetti') {
+      const colors = ['#facc15', '#f97316', '#ec4899', '#38bdf8', '#22c55e', '#a855f7'];
+      const geo = new THREE.BoxGeometry(0.16, 0.05, 0.16);
+      const count = Math.round(10 * intensity);
+      for (let i = 0; i < count; i++) {
+        const mat = new THREE.MeshBasicMaterial({ color: colors[i % colors.length] });
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.position.set(x + (Math.random() - 0.5) * 3.8, y + 2.4 + Math.random() * 1.2, z + (Math.random() - 0.5) * 2.2);
+        this.particleGroup.add(mesh);
+        this.particles.push({
+          mesh,
+          vel: new THREE.Vector3((Math.random() - 0.5) * 3.2, 2.2 + Math.random() * 2.4, (Math.random() - 0.5) * 2.6),
+          rotVel: new THREE.Vector3(Math.random() * 9, Math.random() * 9, Math.random() * 9),
+          life: 0,
+          maxLife: 1.8 + Math.random() * 0.7,
+          gravity: 5.5,
+        });
+      }
+      return;
+    }
+    if (vfx.type === 'hearts') {
+      const geo = new THREE.OctahedronGeometry(0.16, 0);
+      const mat = new THREE.MeshBasicMaterial({ color: '#f43f5e' });
+      const count = Math.round(5 * intensity);
+      for (let i = 0; i < count; i++) {
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.scale.set(1.1, 1.0, 0.55);
+        mesh.position.set(x + (Math.random() - 0.5) * 1.6, y + 2.1 + Math.random() * 0.6, z + (Math.random() - 0.5) * 1.0);
+        this.particleGroup.add(mesh);
+        this.particles.push({
+          mesh,
+          vel: new THREE.Vector3((Math.random() - 0.5) * 0.7, 1.6 + Math.random() * 1.1, (Math.random() - 0.5) * 0.6),
+          rotVel: new THREE.Vector3(0, 2.4, 0),
+          life: 0,
+          maxLife: 1.6 + Math.random() * 0.5,
+          gravity: -0.6,
+        });
+      }
+      return;
+    }
+    if (vfx.type === 'stars') {
+      const geo = new THREE.OctahedronGeometry(0.18, 0);
+      const mat = new THREE.MeshBasicMaterial({ color: '#fde047' });
+      const count = Math.round(6 * intensity);
+      for (let i = 0; i < count; i++) {
+        const a = (i / count) * Math.PI * 2 + Math.random() * 0.3;
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.position.set(x + Math.cos(a) * 0.5, y + 2.75, z + Math.sin(a) * 0.5);
+        this.particleGroup.add(mesh);
+        this.particles.push({
+          mesh,
+          vel: new THREE.Vector3(Math.cos(a) * 2.2, 1.8 + Math.random(), Math.sin(a) * 2.2),
+          rotVel: new THREE.Vector3(5, 7, 4),
+          life: 0,
+          maxLife: 0.95,
+          gravity: 4.0,
+        });
+      }
+      return;
+    }
+    if (vfx.type === 'smoke') {
+      const geo = new THREE.SphereGeometry(0.32, 8, 6);
+      const mat = new THREE.MeshBasicMaterial({ color: '#cbd5e1', transparent: true, opacity: 0.55 });
+      const count = Math.round(4 * intensity);
+      for (let i = 0; i < count; i++) {
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.position.set(x + (Math.random() - 0.5) * 1.4, y + 0.3 + Math.random() * 0.4, z + (Math.random() - 0.5) * 1.2);
+        this.particleGroup.add(mesh);
+        this.particles.push({
+          mesh,
+          vel: new THREE.Vector3((Math.random() - 0.5) * 0.8, 1.4 + Math.random() * 0.9, (Math.random() - 0.5) * 0.6),
+          rotVel: new THREE.Vector3(0.5, 0.5, 0),
+          life: 0,
+          maxLife: 1.5,
+          gravity: -0.4,
+        });
+      }
+    }
+  }
+
+  private resolveCharacterAction(
+    cfg: CharacterConfig,
+    time: number,
+    fallback?: SceneCharacterState
+  ): {
+    animation: AnimationType;
+    expression: ExpressionType;
+    walkSpeed: number;
+    targetX?: number;
+    targetZ?: number;
+    interactWithId?: string;
+    talkOverlay?: boolean;
+    clipProgress: number;
+    hasClip: boolean;
+  } {
+    if (this.playing || time > 0.05) {
+      const clip = cfg.actionClips?.find((c) => time >= c.start && time < c.end);
+      if (clip) {
+        const span = Math.max(0.05, clip.end - clip.start);
+        return {
+          animation: clip.animation,
+          expression: clip.expression,
+          walkSpeed: clip.walkSpeed,
+          targetX: clip.targetX,
+          targetZ: clip.targetZ,
+          interactWithId: clip.interactWithId,
+          talkOverlay: clip.talkOverlay,
+          clipProgress: Math.max(0, Math.min(1, (time - clip.start) / span)),
+          hasClip: true,
+        };
+      }
+    }
+    return {
+      animation: fallback?.animation ?? cfg.animation,
+      expression: fallback?.expression ?? cfg.expression,
+      walkSpeed: fallback?.walkSpeed ?? cfg.walkSpeed,
+      clipProgress: 0,
+      hasClip: false,
+    };
+  }
+
+  private applyCameraKeyframes(time: number, instant: boolean) {
+    const kfs = [...this.project.cameraKeyframes].sort((a, b) => a.time - b.time);
+    if (kfs.length === 0) return;
+
+    let k0: CameraKeyframe = kfs[0];
+    let k1: CameraKeyframe = kfs[kfs.length - 1];
+    let alpha = 0;
+
+    if (time <= kfs[0].time) {
+      k0 = kfs[0];
+      k1 = kfs[0];
+    } else if (time >= kfs[kfs.length - 1].time) {
+      k0 = kfs[kfs.length - 1];
+      k1 = kfs[kfs.length - 1];
+    } else {
+      for (let i = 0; i < kfs.length - 1; i++) {
+        if (time >= kfs[i].time && time <= kfs[i + 1].time) {
+          k0 = kfs[i];
+          k1 = kfs[i + 1];
+          const span = Math.max(0.001, k1.time - k0.time);
+          const raw = (time - k0.time) / span;
+          alpha = raw * raw * (3 - 2 * raw);
+          break;
+        }
+      }
+    }
+
+    _vecA.set(
+      THREE.MathUtils.lerp(k0.position[0], k1.position[0], alpha),
+      THREE.MathUtils.lerp(k0.position[1], k1.position[1], alpha),
+      THREE.MathUtils.lerp(k0.position[2], k1.position[2], alpha)
+    );
+    _vecB.set(
+      THREE.MathUtils.lerp(k0.target[0], k1.target[0], alpha),
+      THREE.MathUtils.lerp(k0.target[1], k1.target[1], alpha),
+      THREE.MathUtils.lerp(k0.target[2], k1.target[2], alpha)
+    );
+    const fov = THREE.MathUtils.lerp(k0.fov, k1.fov, alpha);
+
+    if (instant) {
+      this.camera.position.copy(_vecA);
+      this.controls.target.copy(_vecB);
+      this.camera.fov = fov;
+      this.camera.updateProjectionMatrix();
+    } else {
+      this.camera.position.lerp(_vecA, 0.14);
+      this.controls.target.lerp(_vecB, 0.14);
+      this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, fov, 0.12);
+      this.camera.updateProjectionMatrix();
+    }
+  }
+
+  private updateCharacterPose(
+    rig: CharacterRig,
+    t: number,
+    dt: number,
+    isPlayback: boolean,
+    activeSpeakerId?: string,
+    activeScene?: SceneItem
+  ) {
+    const cfg = rig.config;
+    const eff = this.getEffectiveCharacterState(cfg, activeScene);
+    rig.root.visible = eff.visible;
+    if (!eff.visible) return;
+    rig.root.scale.setScalar(eff.scale);
+
+    const resolved = isPlayback
+      ? this.resolveCharacterAction(cfg, this.currentTime, eff)
+      : {
+          animation: eff.animation,
+          expression: eff.expression,
+          walkSpeed: eff.walkSpeed,
+          targetX: undefined,
+          targetZ: undefined,
+          interactWithId: undefined,
+          talkOverlay: false,
+          clipProgress: 0,
+          hasClip: false,
+        };
+    const phase = t * 5.2 + rig.phaseOffset;
+
+    // Real-time lip-sync & layered talking gestures (keeps full body movement fluid!)
+    const isSpeaker =
+      isPlayback &&
+      ((this.project.lipSyncEnabled && activeSpeakerId === cfg.id) || Boolean(resolved.talkOverlay));
+    const mouthOpen = isSpeaker && (this.audioEnergy > 0.16 || Math.sin(t * 15.5) > 0.05);
+    const activeExpr: ExpressionType = mouthOpen ? 'talk' : resolved.expression;
+
+    const blinkCycle = (this.animClockTime + rig.phaseOffset * 1.7) % 4.2;
+    const blinking = blinkCycle > 4.04;
+    const targetFace = rig.getFaceTexture(activeExpr, blinking);
+    if (rig.faceMaterial.map !== targetFace) {
+      rig.faceMaterial.map = targetFace;
+    }
+
+    if (rig.bounceHeight > 0 || rig.bounceVelocity !== 0) {
+      rig.bounceVelocity -= 18 * dt;
+      rig.bounceHeight += rig.bounceVelocity * dt;
+      if (rig.bounceHeight <= 0) {
+        rig.bounceHeight = 0;
+        rig.bounceVelocity = 0;
+      }
+    }
+    rig.waveBoost = Math.max(0, rig.waveBoost - dt * 0.7);
+
+    const isMovingAnim =
+      resolved.animation === 'walk' ||
+      resolved.animation === 'walk_proud' ||
+      resolved.animation === 'talk_walk' ||
+      resolved.animation === 'sneak' ||
+      resolved.animation === 'run' ||
+      resolved.animation === 'run_panic';
+
+    if (this.draggingCharId !== rig.id) {
+      if (isPlayback && resolved.hasClip && (resolved.targetX !== undefined || resolved.targetZ !== undefined)) {
+        // Smooth Point A -> Point B trajectory starting from THIS scene's independent position!
+        const destX = resolved.targetX ?? eff.x;
+        const destZ = resolved.targetZ ?? eff.z;
+        const p = resolved.clipProgress;
+        const ease = p * p * (3 - 2 * p);
+        const nx = THREE.MathUtils.lerp(eff.x, destX, ease);
+        const nz = THREE.MathUtils.lerp(eff.z, destZ, ease);
+        const dx = destX - eff.x;
+        const dz = destZ - eff.z;
+        if (Math.abs(dx) + Math.abs(dz) > 0.12) {
+          rig.root.rotation.y = THREE.MathUtils.damp(rig.root.rotation.y, Math.atan2(dx, dz), 7, dt);
+        }
+        rig.root.position.x = nx;
+        rig.root.position.z = nz;
+      } else if (isPlayback && isMovingAnim && resolved.walkSpeed > 0) {
+        const mult =
+          resolved.animation === 'run_panic'
+            ? 2.25
+            : resolved.animation === 'run'
+            ? 2.0
+            : resolved.animation === 'sneak'
+            ? 0.55
+            : 1.0;
+        const travel = (this.currentTime * resolved.walkSpeed * mult) % 7.5;
+        rig.root.position.x = eff.x + Math.sin(eff.rotationY) * travel;
+        rig.root.position.z = eff.z + Math.cos(eff.rotationY) * travel;
+      } else if (!isPlayback) {
+        rig.root.position.x = THREE.MathUtils.damp(rig.root.position.x, eff.x, 8, dt);
+        rig.root.position.z = THREE.MathUtils.damp(rig.root.position.z, eff.z, 8, dt);
+        rig.root.rotation.y = THREE.MathUtils.damp(rig.root.rotation.y, eff.rotationY, 8, dt);
+      }
+
+      // Duo auto-facing: look toward partner character during sketch / dialogue
+      if (isPlayback && resolved.interactWithId) {
+        const partner = this.characters.get(resolved.interactWithId);
+        if (partner && partner.root.visible) {
+          const ang = Math.atan2(
+            partner.root.position.x - rig.root.position.x,
+            partner.root.position.z - rig.root.position.z
+          );
+          rig.root.rotation.y = THREE.MathUtils.damp(rig.root.rotation.y, ang, 7, dt);
+        }
+      }
+    }
+
+    const energyBounce = this.project.lipSyncEnabled && isPlayback ? this.audioEnergy * 0.12 : 0;
+    let bodyY = rig.bounceHeight + energyBounce;
+    let bodyTiltX = 0;
+    let bodyTwistY = 0;
+    let headX = isSpeaker ? Math.sin(t * 12) * 0.08 : 0;
+    let headY = isSpeaker ? Math.sin(t * 5.2 + rig.phaseOffset) * 0.12 : 0;
+    let lArmX = 0;
+    let lArmZ = -0.08;
+    let rArmX = 0;
+    let rArmZ = 0.08;
+    let lLegX = 0;
+    let rLegX = 0;
+
+    switch (resolved.animation) {
+      // --- Déplacement ---
+      case 'walk': {
+        const w = Math.sin(phase);
+        lLegX = w * 0.56;
+        rLegX = -w * 0.56;
+        lArmX = -w * 0.52;
+        rArmX = w * 0.52;
+        bodyY += Math.abs(Math.cos(phase)) * 0.1;
+        bodyTwistY = w * 0.06;
+        headY = Math.sin(phase * 0.5) * 0.08;
+        break;
+      }
+      case 'walk_proud': {
+        const w = Math.sin(phase * 0.85);
+        lLegX = w * 0.62;
+        rLegX = -w * 0.62;
+        lArmX = -w * 0.68;
+        rArmX = w * 0.68;
+        lArmZ = -0.24;
+        rArmZ = 0.24;
+        bodyY += Math.abs(Math.cos(phase * 0.85)) * 0.14;
+        bodyTiltX = -0.08;
+        bodyTwistY = w * 0.14;
+        headX = -0.06;
+        break;
+      }
+      case 'sneak': {
+        const s = Math.sin(phase * 0.65);
+        lLegX = s * 0.35;
+        rLegX = -s * 0.35;
+        lArmX = -0.55;
+        rArmX = -0.45 + s * 0.15;
+        lArmZ = -0.2;
+        rArmZ = 0.2;
+        bodyY += -0.1 + Math.abs(s) * 0.06;
+        bodyTiltX = 0.22;
+        headY = Math.sin(phase * 0.4) * 0.28;
+        break;
+      }
+      case 'run': {
+        const r = Math.sin(phase * 1.9);
+        lLegX = r * 0.92;
+        rLegX = -r * 0.92;
+        lArmX = -r * 0.98;
+        rArmX = r * 0.98;
+        bodyY += Math.abs(Math.cos(phase * 1.9)) * 0.24;
+        bodyTiltX = 0.16;
+        break;
+      }
+      case 'run_panic': {
+        const r = Math.sin(phase * 2.5);
+        lLegX = r * 1.05;
+        rLegX = -r * 1.05;
+        lArmZ = -2.3 + Math.sin(phase * 4.5) * 0.25;
+        rArmZ = 2.3 - Math.sin(phase * 4.5) * 0.25;
+        bodyY += Math.abs(Math.cos(phase * 2.5)) * 0.3;
+        bodyTiltX = -0.08;
+        headY = Math.sin(phase * 3.8) * 0.22;
+        break;
+      }
+      // --- Danses (5 styles) ---
+      case 'dance': {
+        const d = Math.sin(phase * 1.4);
+        bodyY += Math.abs(Math.sin(phase * 2.8)) * 0.22;
+        bodyTwistY = d * 0.34;
+        lArmX = -0.9 + Math.sin(phase * 2.8) * 0.5;
+        rArmX = -0.9 - Math.sin(phase * 2.8) * 0.5;
+        lArmZ = -0.45 - Math.abs(d) * 0.35;
+        rArmZ = 0.45 + Math.abs(d) * 0.35;
+        lLegX = d * 0.28;
+        rLegX = -d * 0.28;
+        headY = -d * 0.18;
+        break;
+      }
+      case 'dance_afro': {
+        const a = Math.sin(phase * 2.1);
+        const a2 = Math.cos(phase * 2.1);
+        bodyY += Math.abs(a) * 0.24;
+        bodyTwistY = a * 0.46;
+        bodyTiltX = 0.1 + a2 * 0.08;
+        lArmX = -0.7 + a * 0.7;
+        rArmX = -0.7 - a * 0.7;
+        lArmZ = -0.35 - Math.max(0, a) * 0.9;
+        rArmZ = 0.35 + Math.max(0, -a) * 0.9;
+        lLegX = Math.max(0, a2) * 0.55;
+        rLegX = Math.max(0, -a2) * 0.55;
+        headY = a * 0.24;
+        break;
+      }
+      case 'dance_robot': {
+        const step = Math.floor(t * 2.4 + rig.phaseOffset) % 4;
+        lArmX = step === 0 ? -1.4 : step === 2 ? -0.4 : -0.9;
+        rArmX = step === 1 ? -1.4 : step === 3 ? -0.4 : -0.9;
+        lArmZ = step === 2 ? -1.2 : -0.15;
+        rArmZ = step === 0 ? 1.2 : 0.15;
+        bodyTwistY = step === 0 ? -0.32 : step === 1 ? 0.32 : 0;
+        headY = step === 3 ? 0.38 : step === 1 ? -0.38 : 0;
+        lLegX = step === 2 ? 0.32 : 0;
+        rLegX = step === 0 ? 0.32 : 0;
+        break;
+      }
+      case 'dance_hiphop': {
+        const h = Math.sin(phase * 1.8);
+        const beat = Math.abs(Math.sin(phase * 3.6));
+        bodyY += beat * 0.26 - 0.08;
+        bodyTiltX = 0.14;
+        bodyTwistY = h * 0.28;
+        lArmX = -1.1 + h * 0.55;
+        rArmX = -0.45 - h * 0.65;
+        lArmZ = -0.5;
+        rArmZ = 0.5;
+        lLegX = h * 0.42;
+        rLegX = -h * 0.42;
+        headX = beat * 0.18;
+        break;
+      }
+      case 'dance_party': {
+        const p = Math.sin(phase * 2.6);
+        bodyY += Math.abs(Math.sin(phase * 2.6)) * 0.36;
+        bodyTwistY = Math.sin(phase * 1.3) * 0.42;
+        lArmZ = -2.35 + p * 0.38;
+        rArmZ = 2.35 + p * 0.38;
+        lArmX = -0.15;
+        rArmX = -0.15;
+        lLegX = p * 0.28;
+        rLegX = -p * 0.28;
+        break;
+      }
+      // --- Surprises (4 styles) ---
+      case 'surprised': {
+        bodyY += Math.abs(Math.sin(phase * 1.6)) * 0.12;
+        bodyTiltX = -0.14;
+        lArmZ = -2.2;
+        rArmZ = 2.2;
+        lArmX = -0.2;
+        rArmX = -0.2;
+        break;
+      }
+      case 'shocked_head': {
+        const sh = Math.sin(phase * 3.4);
+        bodyY += Math.abs(sh) * 0.06;
+        bodyTiltX = -0.16;
+        lArmZ = -2.55;
+        rArmZ = 2.55;
+        lArmX = -0.55;
+        rArmX = -0.55;
+        headY = sh * 0.16;
+        break;
+      }
+      case 'scared_shake': {
+        const vib = Math.sin(t * 28 + rig.phaseOffset) * 0.09;
+        bodyY += -0.06;
+        bodyTiltX = -0.18;
+        bodyTwistY = vib;
+        lArmX = -0.95;
+        rArmX = -0.95;
+        lArmZ = -0.25 + vib;
+        rArmZ = 0.25 - vib;
+        headY = vib * 2.2;
+        lLegX = 0.14;
+        rLegX = -0.14;
+        break;
+      }
+      case 'amazed': {
+        bodyY += Math.sin(phase * 0.8) * 0.06;
+        bodyTiltX = -0.12;
+        headX = -0.28;
+        headY = Math.sin(phase * 0.5) * 0.24;
+        lArmX = -1.25;
+        rArmX = -1.25;
+        lArmZ = -0.65;
+        rArmZ = 0.65;
+        break;
+      }
+      // --- Actions & Gestes ---
+      case 'wave': {
+        bodyY += Math.sin(phase * 0.7) * 0.05;
+        rArmZ = 2.45 + Math.sin(phase * 2.3) * 0.36;
+        rArmX = -0.25;
+        lArmX = Math.sin(phase * 0.7) * 0.1;
+        headY = Math.sin(phase * 0.7) * 0.12;
+        break;
+      }
+      case 'jump': {
+        const j = Math.abs(Math.sin(phase * 1.15));
+        bodyY += j * 0.92;
+        lArmZ = -0.45 - j * 1.9;
+        rArmZ = 0.45 + j * 1.9;
+        lLegX = -j * 0.32;
+        rLegX = j * 0.32;
+        break;
+      }
+      case 'jump_spin': {
+        const j = Math.abs(Math.sin(phase * 1.1));
+        bodyY += j * 1.05;
+        bodyTwistY = (t * 4.5 + rig.phaseOffset) % (Math.PI * 2);
+        lArmZ = -2.25;
+        rArmZ = 2.25;
+        lLegX = -j * 0.26;
+        rLegX = j * 0.26;
+        break;
+      }
+      case 'clap': {
+        const cl = Math.abs(Math.sin(phase * 2.8));
+        bodyY += cl * 0.06;
+        lArmX = -1.35;
+        rArmX = -1.35;
+        lArmZ = 0.25 + cl * 0.35;
+        rArmZ = -0.25 - cl * 0.35;
+        headX = Math.sin(phase * 1.4) * 0.08;
+        break;
+      }
+      case 'point': {
+        bodyY += Math.sin(phase * 0.6) * 0.03;
+        rArmX = -1.52;
+        rArmZ = 0.08;
+        lArmZ = -0.18;
+        bodyTwistY = -0.18;
+        headY = 0.14;
+        break;
+      }
+      case 'victory': {
+        const v = Math.abs(Math.sin(phase * 1.6));
+        bodyY += v * 0.42;
+        lArmZ = -2.55;
+        rArmZ = 2.55;
+        headX = -0.14;
+        lLegX = v * 0.18;
+        rLegX = -v * 0.18;
+        break;
+      }
+      case 'talk': {
+        bodyY += Math.sin(phase * 0.5) * 0.04;
+        lArmX = -0.55 + Math.sin(phase * 1.5) * 0.26;
+        rArmX = -0.65 + Math.cos(phase * 1.8) * 0.32;
+        lArmZ = -0.25;
+        rArmZ = 0.25;
+        headX += Math.sin(phase * 1.2) * 0.1;
+        headY = Math.sin(phase * 0.75) * 0.18;
+        break;
+      }
+      case 'talk_loud': {
+        bodyY += Math.abs(Math.sin(phase * 1.8)) * 0.09;
+        bodyTiltX = 0.1;
+        lArmX = -1.1 + Math.sin(phase * 2.7) * 0.48;
+        rArmX = -1.1 - Math.sin(phase * 2.7) * 0.48;
+        lArmZ = -0.45;
+        rArmZ = 0.45;
+        headX += Math.sin(phase * 2.5) * 0.14;
+        break;
+      }
+      // --- Émotions & Pause ---
+      case 'laugh': {
+        const l = Math.sin(phase * 3.8);
+        bodyY += Math.abs(l) * 0.1;
+        bodyTiltX = -0.14 + l * 0.07;
+        headX = -0.16 + l * 0.1;
+        lArmX = -0.8;
+        rArmX = -0.8;
+        lArmZ = 0.25;
+        rArmZ = -0.25;
+        break;
+      }
+      case 'cry': {
+        const c = Math.sin(phase * 2.2);
+        bodyY += -0.05 + Math.abs(c) * 0.04;
+        bodyTiltX = 0.18;
+        headX = 0.2 + c * 0.06;
+        lArmX = -1.55;
+        rArmX = -1.55;
+        lArmZ = 0.32;
+        rArmZ = -0.32;
+        break;
+      }
+      case 'think': {
+        bodyY += Math.sin(phase * 0.4) * 0.03;
+        rArmX = -1.45;
+        rArmZ = -0.32;
+        lArmX = -0.5;
+        lArmZ = -0.2;
+        headY = Math.sin(phase * 0.45) * 0.22;
+        headX = -0.06;
+        break;
+      }
+      case 'angry_arms': {
+        bodyY += Math.abs(Math.sin(phase * 1.4)) * 0.04;
+        bodyTiltX = 0.08;
+        lArmX = -1.25;
+        rArmX = -1.25;
+        lArmZ = 0.45;
+        rArmZ = -0.45;
+        headY = Math.sin(phase * 2.2) * 0.12;
+        break;
+      }
+      case 'tired': {
+        bodyY += -0.1 + Math.sin(phase * 0.4) * 0.04;
+        bodyTiltX = 0.26;
+        headX = 0.28;
+        lArmX = 0.12;
+        rArmX = 0.12;
+        break;
+      }
+      // --- Nouvelles animations Duos, Sketch & Véhicules ---
+      case 'talk_walk': {
+        const w = Math.sin(phase);
+        lLegX = w * 0.56;
+        rLegX = -w * 0.56;
+        lArmX = -w * 0.42;
+        rArmX = -0.78 + Math.cos(phase * 1.9) * 0.3;
+        rArmZ = 0.25 + Math.sin(phase * 1.4) * 0.12;
+        bodyY += Math.abs(Math.cos(phase)) * 0.1;
+        bodyTwistY = w * 0.08;
+        headX += Math.sin(phase * 1.3) * 0.08;
+        headY += Math.sin(phase * 0.8) * 0.16;
+        break;
+      }
+      case 'greet_duo': {
+        const g = Math.sin(phase * 1.6);
+        bodyY += Math.abs(g) * 0.06;
+        bodyTiltX = 0.12 + g * 0.08;
+        rArmZ = 2.35 + g * 0.42;
+        rArmX = -0.35;
+        lArmX = -0.45;
+        headX = 0.12;
+        headY = g * 0.14;
+        break;
+      }
+      case 'handshake': {
+        const shake = Math.sin(phase * 3.0);
+        bodyTiltX = 0.08;
+        rArmX = -1.25 + shake * 0.22;
+        rArmZ = 0.06;
+        lArmZ = -0.14;
+        headX = shake * 0.06;
+        break;
+      }
+      case 'high_five': {
+        const hit = Math.sin(phase * 2.1);
+        const up = Math.max(0, hit);
+        bodyY += up * 0.34;
+        rArmX = -2.2 + (hit < 0 ? 0.5 : -0.15);
+        rArmZ = 0.55;
+        lArmZ = -0.35;
+        headX = -0.12;
+        break;
+      }
+      case 'argue_duo': {
+        const a = Math.sin(phase * 3.2);
+        bodyY += Math.abs(a) * 0.08;
+        bodyTiltX = 0.14;
+        bodyTwistY = a * 0.22;
+        rArmX = -1.45 + a * 0.38;
+        lArmX = -0.95 - a * 0.35;
+        lArmZ = -0.4;
+        rArmZ = 0.3;
+        headX = Math.sin(phase * 2.8) * 0.12;
+        headY = a * 0.18;
+        break;
+      }
+      case 'laugh_duo': {
+        const l = Math.sin(phase * 4.0);
+        bodyY += Math.abs(l) * 0.14;
+        bodyTiltX = -0.16 + l * 0.1;
+        bodyTwistY = Math.sin(phase * 1.6) * 0.26;
+        lArmX = -0.85;
+        rArmX = -0.85;
+        lArmZ = 0.22;
+        rArmZ = -0.22;
+        headX = -0.2 + l * 0.12;
+        break;
+      }
+      case 'sit': {
+        bodyY += -0.52;
+        lLegX = -1.35;
+        rLegX = -1.35;
+        lArmX = -0.55 + (isSpeaker ? Math.sin(phase * 1.8) * 0.25 : 0);
+        rArmX = -0.55 + (isSpeaker ? Math.cos(phase * 1.8) * 0.25 : 0);
+        lArmZ = -0.2;
+        rArmZ = 0.2;
+        break;
+      }
+      case 'ride_moto': {
+        const vib = Math.sin(t * 18 + rig.phaseOffset) * 0.03;
+        bodyY += -0.28 + vib;
+        bodyTiltX = 0.26;
+        lLegX = -1.05;
+        rLegX = -1.05;
+        lArmX = -1.1;
+        rArmX = -1.1;
+        lArmZ = -0.35;
+        rArmZ = 0.35;
+        break;
+      }
+      case 'enter_bus': {
+        const step = Math.sin(phase * 1.6);
+        bodyY += 0.24 + Math.max(0, step) * 0.22;
+        lLegX = step * 0.6;
+        rLegX = -step * 0.6;
+        rArmX = -1.2;
+        lArmX = -0.5;
+        bodyTiltX = 0.12;
+        break;
+      }
+      case 'idle':
+      default: {
+        bodyY += Math.sin(phase * 0.45) * 0.04;
+        lArmZ = -0.1 - Math.sin(phase * 0.45) * 0.03;
+        rArmZ = 0.1 + Math.sin(phase * 0.45) * 0.03;
+        headY = Math.sin(phase * 0.35) * 0.1;
+        break;
+      }
+    }
+
+    // Layered expressive speaking hand gesture so characters talk naturally WITHOUT losing their body motion!
+    if (isSpeaker && resolved.animation !== 'talk' && resolved.animation !== 'talk_loud') {
+      rArmX += -0.35 + Math.sin(t * 11 + rig.phaseOffset) * 0.18;
+      rArmZ += 0.12 + Math.cos(t * 9) * 0.08;
+    }
+
+    if (rig.waveBoost > 0.01) {
+      rArmZ = THREE.MathUtils.lerp(rArmZ, 2.55 + Math.sin(phase * 3) * 0.4, rig.waveBoost);
+    }
+
+    const lam = 12;
+    rig.bodyPivot.position.y = THREE.MathUtils.damp(rig.bodyPivot.position.y, bodyY, lam, dt);
+    rig.bodyPivot.rotation.x = THREE.MathUtils.damp(rig.bodyPivot.rotation.x, bodyTiltX, lam, dt);
+    rig.bodyPivot.rotation.y = THREE.MathUtils.damp(rig.bodyPivot.rotation.y, bodyTwistY, lam, dt);
+    rig.headPivot.rotation.x = THREE.MathUtils.damp(rig.headPivot.rotation.x, headX, lam, dt);
+    rig.headPivot.rotation.y = THREE.MathUtils.damp(rig.headPivot.rotation.y, headY, lam, dt);
+    rig.leftArmPivot.rotation.x = THREE.MathUtils.damp(rig.leftArmPivot.rotation.x, lArmX, lam, dt);
+    rig.leftArmPivot.rotation.z = THREE.MathUtils.damp(rig.leftArmPivot.rotation.z, lArmZ, lam, dt);
+    rig.rightArmPivot.rotation.x = THREE.MathUtils.damp(rig.rightArmPivot.rotation.x, rArmX, lam, dt);
+    rig.rightArmPivot.rotation.z = THREE.MathUtils.damp(rig.rightArmPivot.rotation.z, rArmZ, lam, dt);
+    rig.leftLegPivot.rotation.x = THREE.MathUtils.damp(rig.leftLegPivot.rotation.x, lLegX, lam, dt);
+    rig.rightLegPivot.rotation.x = THREE.MathUtils.damp(rig.rightLegPivot.rotation.x, rLegX, lam, dt);
+  }
+
+  public refreshSize() {
+    this.handleResize();
+  }
+
+  private handleResize() {
+    if (this.disposed || this.isExporting) return;
+    const width = this.container.clientWidth || window.innerWidth;
+    const height = this.container.clientHeight || window.innerHeight;
+    this.camera.aspect = width / height;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(width, height);
+  }
+
+  private updateMouse(e: PointerEvent) {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    _mouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    _mouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+  }
+
+  private handlePointerDown(e: PointerEvent) {
+    if (this.renderMode || this.isExporting) return;
+    this.updateMouse(e);
+    this.raycaster.setFromCamera(_mouse, this.camera);
+    const hits = this.raycaster.intersectObjects(this.scene.children, true);
+    if (hits.length === 0) return;
+
+    const hitObj = hits[0].object;
+    const pickType = hitObj.userData.pickType;
+    if (pickType === 'character') {
+      const charId = hitObj.userData.characterId as string;
+      this.setSelectedCharacter(charId);
+      this.callbacks.onSelectCharacter(charId);
+      this.callbacks.onSelectSceneObject?.(null);
+      const rig = this.characters.get(charId);
+      if (rig) {
+        rig.bounceVelocity = 4.2;
+        rig.waveBoost = 0.9;
+      }
+      this.audio.playPop();
+      if (this.dragMode) this.draggingCharId = charId;
+    } else if (pickType === 'sceneObject') {
+      const objId = hitObj.userData.objectId as string;
+      this.setSelectedSceneObject(objId);
+      this.callbacks.onSelectSceneObject?.(objId);
+      this.callbacks.onSelectCharacter(null);
+      this.audio.playPop();
+      if (this.dragMode) this.draggingObjectId = objId;
+    } else if (pickType === 'bus') {
+      this.triggerHorn();
+    } else if (pickType === 'fountain') {
+      this.triggerFountainSplash();
+    }
+  }
+
+  private handlePointerMove(e: PointerEvent) {
+    if (!this.draggingCharId && !this.draggingObjectId) return;
+    this.updateMouse(e);
+    this.raycaster.setFromCamera(_mouse, this.camera);
+    if (this.raycaster.ray.intersectPlane(_groundPlane, _vecA)) {
+      if (this.draggingCharId) {
+        const nx = THREE.MathUtils.clamp(_vecA.x, -9.5, 9.5);
+        const nz = THREE.MathUtils.clamp(_vecA.z, -10.5, 8.5);
+        const activeScene = this.resolveActiveScene(this.currentTime);
+        const rig = this.characters.get(this.draggingCharId);
+        if (rig) {
+          rig.root.position.x = nx;
+          rig.root.position.z = nz;
+        }
+        if (activeScene?.characterStates?.[this.draggingCharId]) {
+          activeScene.characterStates[this.draggingCharId].x = nx;
+          activeScene.characterStates[this.draggingCharId].z = nz;
+        }
+        this.callbacks.onMoveCharacter(
+          this.draggingCharId,
+          Number(nx.toFixed(2)),
+          Number(nz.toFixed(2)),
+          activeScene?.id
+        );
+      } else if (this.draggingObjectId) {
+        const nx = THREE.MathUtils.clamp(_vecA.x, -12, 12);
+        const nz = THREE.MathUtils.clamp(_vecA.z, -14, 10);
+        const objRig = this.sceneObjects.get(this.draggingObjectId);
+        if (objRig) {
+          objRig.root.position.x = nx;
+          objRig.root.position.z = nz;
+          objRig.data.x = nx;
+          objRig.data.z = nz;
+        }
+        this.callbacks.onMoveSceneObject?.(this.draggingObjectId, Number(nx.toFixed(2)), Number(nz.toFixed(2)));
+      }
+    }
+  }
+
+  private handlePointerUp() {
+    this.draggingCharId = null;
+    this.draggingObjectId = null;
+  }
+
+  private afterDraw(cb: () => void) {
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    if (!gl || !gl.fenceSync) {
+      this.frameId = window.setTimeout(cb, 80);
+      return;
+    }
+    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+    const poll = () => {
+      if (this.disposed) return;
+      const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+      if (state === gl.UNSIGNALED) {
+        this.frameId = window.setTimeout(poll, 5);
+      } else {
+        if (sync) gl.deleteSync(sync);
+        this.frameId = window.setTimeout(cb, 80);
+      }
+    };
+    this.frameId = window.setTimeout(poll, 5);
+  }
+
+  private tick() {
+    if (this.disposed) return;
+
+    const now = performance.now();
+    const dt = Math.min(0.05, Math.max(0.001, (now - this.lastFrameMs) / 1000));
+    this.lastFrameMs = now;
+    if (!this.modelingMode) this.animClockTime += dt;
+    this.audioEnergy = this.audio.getEnergy();
+
+    if (this.playing) {
+      this.currentTime += dt;
+      if (this.currentTime >= this.project.duration) {
+        if (this.isExporting) {
+          this.currentTime = this.project.duration;
+          this.recorder?.stop();
+        } else if (this.loop) {
+          this.currentTime = 0;
+          this.audio.stopAllClips();
+        } else {
+          this.currentTime = this.project.duration;
+          this.setPlaying(false);
+        }
+      }
+      if (this.isExporting) {
+        this.callbacks.onExportProgress?.(this.currentTime / Math.max(0.1, this.project.duration));
+      }
+      if (!this.modelingMode && this.project.autoCamera && this.project.cameraKeyframes.length > 0 && !this.camGoalPos) {
+        this.applyCameraKeyframes(this.currentTime, false);
+      }
+    }
+
+    // Multi-scene active environment, lighting, weather switching + audio clips sync
+    const activeScene = this.resolveActiveScene(this.currentTime);
+    const activePreset = activeScene?.scenePreset ?? this.project.scenePreset;
+    const activeMood = activeScene?.lighting ?? this.project.lighting;
+    const activeWeather = activeScene?.weather ?? this.project.weather;
+    const isIndoor = INDOOR_PRESETS.has(activePreset);
+    const isTraffic = TRAFFIC_PRESETS.has(activePreset);
+
+    if (activeScene) {
+      if (this.currentPreset !== activePreset) {
+        if (this.envRig) {
+          this.scene.remove(this.envRig.root);
+          this.envRig.dispose();
+        }
+        this.envRig = this.buildEnvForPreset(activePreset);
+        this.scene.add(this.envRig.root);
+        this.currentPreset = activePreset;
+        this.applyLightingMood(activeMood);
+      }
+      if (this.currentMood !== activeMood) {
+        this.applyLightingMood(activeMood);
+        this.currentMood = activeMood;
+      }
+      this.rainMesh.visible = !this.modelingMode && !isIndoor && activeWeather === 'rain';
+      this.petalMesh.visible = !this.modelingMode && !isIndoor && activeWeather === 'wind';
+      this.minibus.root.visible = !this.modelingMode && isTraffic && activeScene.busEnabled;
+      this.motoTaxi.root.visible = !this.modelingMode && isTraffic && activeScene.motoEnabled;
+      this.sedanCar.root.visible = !this.modelingMode && isTraffic && activeScene.carEnabled;
+      this.crowdGroup.visible = !this.modelingMode && isTraffic && activeScene.crowdEnabled;
+    }
+
+    // Spawn active VFX timeline clips (confetti, hearts, stars, lightning, smoke)
+    if (this.playing && this.project.vfxClips && this.project.vfxClips.length > 0) {
+      for (const vfx of this.project.vfxClips) {
+        if (this.currentTime >= vfx.start && this.currentTime < vfx.end) {
+          const last = this.vfxSpawnCooldown.get(vfx.id) ?? -99;
+          const interval = vfx.type === 'lightning' ? 0.85 : 0.28;
+          if (now / 1000 - last > interval) {
+            this.vfxSpawnCooldown.set(vfx.id, now / 1000);
+            const targetRig = vfx.targetCharId ? this.characters.get(vfx.targetCharId) : undefined;
+            const px = targetRig ? targetRig.root.position.x : 0;
+            const pz = targetRig ? targetRig.root.position.z : 1.0;
+            this.spawnVfxBurst(vfx, px, 0, pz);
+          }
+        }
+      }
+    }
+    if (this.lightningFlash > 0.01) {
+      this.lightningFlash = Math.max(0, this.lightningFlash - dt * 2.8);
+      this.renderer.toneMappingExposure = 1.08 + this.lightningFlash * 1.4;
+    }
+
+    this.audio.syncClips(this.project.audioClips || [], this.currentTime, this.playing);
+
+    const activeSub = this.getActiveSubtitle();
+    if (this.playing && activeSub && activeSub.id !== this.lastSubIdForShake) {
+      this.lastSubIdForShake = activeSub.id;
+      if (activeSub.text.includes('!')) this.triggerCameraShake(0.16);
+    }
+
+    if (this.camGoalPos && this.camGoalTarget) {
+      this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, this.camGoalPos.x, 5.5, dt);
+      this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, this.camGoalPos.y, 5.5, dt);
+      this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, this.camGoalPos.z, 5.5, dt);
+      this.controls.target.x = THREE.MathUtils.damp(this.controls.target.x, this.camGoalTarget.x, 5.5, dt);
+      this.controls.target.y = THREE.MathUtils.damp(this.controls.target.y, this.camGoalTarget.y, 5.5, dt);
+      this.controls.target.z = THREE.MathUtils.damp(this.controls.target.z, this.camGoalTarget.z, 5.5, dt);
+      if (this.camGoalFov !== null) {
+        this.camera.fov = THREE.MathUtils.damp(this.camera.fov, this.camGoalFov, 5.5, dt);
+        this.camera.updateProjectionMatrix();
+      }
+      if (this.camera.position.distanceTo(this.camGoalPos) < 0.08) {
+        this.camGoalPos = null;
+        this.camGoalTarget = null;
+        this.camGoalFov = null;
+      }
+    }
+
+    const animTime = this.playing || this.modelingMode ? this.currentTime : this.animClockTime;
+    for (const rig of this.characters.values()) {
+      this.updateCharacterPose(rig, animTime, dt, this.playing, activeSub?.speakerId, activeScene);
+    }
+    const crowdActive = isTraffic && (activeScene?.crowdEnabled ?? this.project.crowdEnabled);
+    if (crowdActive) {
+      for (const rig of this.crowdRigs) {
+        this.updateCharacterPose(rig, this.animClockTime * 0.85, dt, false);
+      }
+    }
+
+    // Taxi-bus
+    const busActive = isTraffic && (activeScene?.busEnabled ?? this.project.busEnabled);
+    if (busActive) {
+      if (this.playing && this.project.busSpeed > 0.05) {
+        this.minibus.angle += dt * this.project.busSpeed * 0.22;
+        const radius = 8.4;
+        const bx = Math.sin(this.minibus.angle - 0.85) * radius;
+        const bz = -13 + Math.cos(this.minibus.angle - 0.85) * radius;
+        this.minibus.root.position.set(bx, 0, bz);
+        this.minibus.root.rotation.y = this.minibus.angle - 0.85 + Math.PI / 2;
+        for (const w of this.minibus.wheels) w.rotation.x += dt * this.project.busSpeed * 4.5;
+      } else {
+        this.minibus.root.position.x = THREE.MathUtils.damp(this.minibus.root.position.x, -3.5, 2.5, dt);
+        this.minibus.root.position.z = THREE.MathUtils.damp(this.minibus.root.position.z, -5.8, 2.5, dt);
+        this.minibus.root.rotation.y = THREE.MathUtils.damp(this.minibus.root.rotation.y, 0.14, 2.5, dt);
+      }
+      if (this.minibus.hornFlash > 0) {
+        this.minibus.hornFlash = Math.max(0, this.minibus.hornFlash - dt * 2.4);
+        this.minibus.headlights.emissiveIntensity = 0.5 + this.minibus.hornFlash * 3.5;
+      } else {
+        this.minibus.headlights.emissiveIntensity = activeMood === 'night' ? 2.2 : 0.45;
+      }
+    }
+
+    // Moto-taxi (Wewa) orbiting clockwise gently
+    const motoActive = isTraffic && (activeScene?.motoEnabled ?? this.project.motoEnabled);
+    if (motoActive && !this.modelingMode) {
+      const mSpeed = this.playing ? Math.max(0.2, this.project.busSpeed) : 0.28;
+      this.motoTaxi.angle -= dt * mSpeed * 0.48;
+      this.motoTaxi.root.position.set(
+        Math.sin(this.motoTaxi.angle) * 7.6,
+        0,
+        -13 + Math.cos(this.motoTaxi.angle) * 7.6
+      );
+      this.motoTaxi.root.rotation.y = this.motoTaxi.angle - Math.PI / 2;
+      for (const w of this.motoTaxi.wheels) w.rotation.x += dt * mSpeed * 7.0;
+    }
+
+    // Sedan car orbiting outer lane
+    const carActive = isTraffic && (activeScene?.carEnabled ?? this.project.carEnabled);
+    if (carActive && !this.modelingMode) {
+      const cSpeed = this.playing ? Math.max(0.15, this.project.busSpeed) : 0.18;
+      this.sedanCar.angle += dt * cSpeed * 0.3;
+      this.sedanCar.root.position.set(
+        Math.sin(this.sedanCar.angle) * 10.6,
+        0,
+        -13 + Math.cos(this.sedanCar.angle) * 10.6
+      );
+      this.sedanCar.root.rotation.y = this.sedanCar.angle + Math.PI / 2;
+      for (const w of this.sedanCar.wheels) w.rotation.x += dt * cSpeed * 5.0;
+    }
+
+    // Fountain, palm breeze & procedural scene animations (fireworks, barber pole, etc.)
+    const windMult = activeWeather === 'wind' ? 3.2 : 1.0;
+    if (this.envRig) {
+      this.fountainBoost = Math.max(0, this.fountainBoost - dt * 1.1);
+      const jetMult = this.project.fountainHeight + this.fountainBoost;
+      this.envRig.fountainJets.forEach((jet, idx) => {
+        const pulse = 0.82 + Math.sin(this.animClockTime * 6 + idx * 0.9) * 0.24;
+        jet.scale.y = pulse * jetMult;
+        jet.position.y = 0.55 + (1.6 * jet.scale.y) * 0.5;
+      });
+      if (this.envRig.fountainWater) this.envRig.fountainWater.rotation.y += dt * 0.16;
+      this.envRig.palmCrowns.forEach((crown, idx) => {
+        crown.rotation.z = Math.sin(this.animClockTime * 1.4 * (windMult > 1 ? 1.8 : 1) + idx) * 0.045 * windMult;
+        crown.rotation.x = Math.cos(this.animClockTime * 1.0 + idx * 0.7) * 0.03 * windMult;
+      });
+      this.envRig.update?.(this.animClockTime, dt);
+    }
+
+    // Update rain weather
+    if (!isIndoor && activeWeather === 'rain') {
+      this.rainPositions.forEach((r, i) => {
+        r.y -= r.s * dt;
+        if (r.y < 0) r.y = 16 + Math.random() * 4;
+        _dummy.position.set(r.x, r.y, r.z);
+        _dummy.rotation.set(0, 0, 0.12);
+        _dummy.scale.set(1, 1, 1);
+        _dummy.updateMatrix();
+        this.rainMesh.setMatrixAt(i, _dummy.matrix);
+      });
+      this.rainMesh.instanceMatrix.needsUpdate = true;
+    }
+
+    // Update wind petals weather
+    if (this.project.weather === 'wind') {
+      this.petalPositions.forEach((pt, i) => {
+        pt.x += pt.vx * dt;
+        pt.y += Math.sin(this.animClockTime * 2 + pt.p) * 0.6 * dt;
+        if (pt.x > 16) pt.x = -16;
+        _dummy.position.set(pt.x, pt.y, pt.z);
+        _dummy.rotation.set(this.animClockTime * 2 + pt.p, this.animClockTime * 1.5, pt.p);
+        _dummy.scale.set(1, 1, 1);
+        _dummy.updateMatrix();
+        this.petalMesh.setMatrixAt(i, _dummy.matrix);
+      });
+      this.petalMesh.instanceMatrix.needsUpdate = true;
+    }
+
+    // Shockwave ring
+    if (this.shockwaveAge < 1.3) {
+      this.shockwaveAge += dt;
+      const p = this.shockwaveAge / 1.3;
+      this.shockwaveRing.scale.setScalar(1 + p * 12);
+      const mat = this.shockwaveRing.material as THREE.MeshBasicMaterial;
+      mat.opacity = Math.max(0, (1 - p) * 0.85);
+      if (p >= 1) this.shockwaveRing.visible = false;
+    }
+
+    // Confetti & splash particles
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      const p = this.particles[i];
+      p.life += dt;
+      if (p.life >= p.maxLife || p.mesh.position.y < -0.5) {
+        this.particleGroup.remove(p.mesh);
+        this.particles.splice(i, 1);
+        continue;
+      }
+      p.vel.y -= p.gravity * dt;
+      p.mesh.position.addScaledVector(p.vel, dt);
+      p.mesh.rotation.x += p.rotVel.x * dt;
+      p.mesh.rotation.y += p.rotVel.y * dt;
+      p.mesh.rotation.z += p.rotVel.z * dt;
+    }
+
+    this.controls.update();
+
+    // Subtle decaying camera shake offset applied strictly for render
+    let ox = 0;
+    let oy = 0;
+    if (this.shakeIntensity > 0.005) {
+      ox = (Math.random() - 0.5) * this.shakeIntensity;
+      oy = (Math.random() - 0.5) * this.shakeIntensity;
+      this.camera.position.x += ox;
+      this.camera.position.y += oy;
+      this.shakeIntensity = Math.max(0, this.shakeIntensity - dt * 1.4);
+    }
+
+    this.renderer.render(this.scene, this.camera);
+
+    if (ox !== 0 || oy !== 0) {
+      this.camera.position.x -= ox;
+      this.camera.position.y -= oy;
+    }
+
+    // Throttle React UI sync so WebGL & MediaRecorder remain silky smooth
+    const uiInterval = this.isExporting ? 120 : 85;
+    if (now - this.lastUiSyncMs > uiInterval) {
+      if (this.playing) this.callbacks.onTimeUpdate(this.currentTime);
+      this.callbacks.onBubbleUpdate?.(this.computeBubbleProjection(activeSub));
+      this.callbacks.onTransitionUpdate?.(this.computeTransitionState());
+      this.callbacks.onAudioEnergy?.(this.audioEnergy);
+      this.lastUiSyncMs = now;
+    }
+
+    if (this.isExporting) {
+      try {
+        this.composeExportFrame();
+      } catch {
+        // Skip isolated frame hiccup cleanly without crashing MediaRecorder
+      }
+    }
+
+    if (this.isSoftwareGl) {
+      this.afterDraw(() => this.tick());
+    } else {
+      this.frameId = requestAnimationFrame(() => this.tick());
+    }
+  }
+
+  private resolveActiveScene(time: number): SceneItem | undefined {
+    const scenes = this.project.scenes;
+    if (!scenes || scenes.length === 0) return undefined;
+    return scenes.find((s) => time >= s.start && time < s.end) || scenes[scenes.length - 1];
+  }
+
+  private computeTransitionState(): TransitionOverlayState {
+    const scenes = this.project.scenes;
+    if (!scenes || scenes.length === 0) return { type: 'none', amount: 0 };
+    const active = scenes.find((s) => this.currentTime >= s.start && this.currentTime < s.end);
+    if (!active || active.transition === 'none') return { type: 'none', amount: 0 };
+    const dur = Math.max(0.15, active.transitionDuration || 0.4);
+    const distStart = this.currentTime - active.start;
+    if (distStart >= 0 && distStart < dur && active.start > 0.01) {
+      return { type: active.transition, amount: 1 - distStart / dur };
+    }
+    return { type: 'none', amount: 0 };
+  }
+
+  public dispose() {
+    this.disposed = true;
+    cancelAnimationFrame(this.frameId);
+    window.clearTimeout(this.frameId);
+    window.removeEventListener('resize', this.onResizeBound);
+    this.renderer.domElement.removeEventListener('pointerdown', this.onPointerDownBound);
+    window.removeEventListener('pointermove', this.onPointerMoveBound);
+    window.removeEventListener('pointerup', this.onPointerUpBound);
+    this.renderer.domElement.removeEventListener('webglcontextlost', this.onContextLostBound);
+    this.audio.dispose();
+    this.controls.dispose();
+    if (this.skyTex) this.skyTex.dispose();
+    if (this.envRig) this.envRig.dispose();
+    for (const rig of this.characters.values()) disposeCharacterRig(rig);
+    for (const objRig of this.sceneObjects.values()) objRig.dispose();
+    for (const rig of this.crowdRigs) disposeCharacterRig(rig);
+    this.pmrem.dispose();
+    this.renderer.dispose();
+    if (this.renderer.domElement.parentNode === this.container) {
+      this.container.removeChild(this.renderer.domElement);
+    }
+  }
+}

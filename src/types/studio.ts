@@ -1,0 +1,392 @@
+export type AnimationCategory =
+  | 'all'
+  | 'move'
+  | 'dance'
+  | 'surprise'
+  | 'action'
+  | 'duo'
+  | 'emotion';
+
+export type AnimationType =
+  | 'walk'
+  | 'walk_proud'
+  | 'talk_walk'
+  | 'sneak'
+  | 'run'
+  | 'run_panic'
+  | 'dance'
+  | 'dance_afro'
+  | 'dance_robot'
+  | 'dance_hiphop'
+  | 'dance_party'
+  | 'surprised'
+  | 'shocked_head'
+  | 'scared_shake'
+  | 'amazed'
+  | 'wave'
+  | 'jump'
+  | 'jump_spin'
+  | 'clap'
+  | 'point'
+  | 'victory'
+  | 'talk'
+  | 'talk_loud'
+  | 'sit'
+  | 'ride_moto'
+  | 'enter_bus'
+  | 'greet_duo'
+  | 'handshake'
+  | 'high_five'
+  | 'argue_duo'
+  | 'laugh_duo'
+  | 'laugh'
+  | 'cry'
+  | 'think'
+  | 'angry_arms'
+  | 'tired'
+  | 'idle';
+
+export type ExpressionType =
+  | 'curious'
+  | 'happy'
+  | 'laugh'
+  | 'excited'
+  | 'love'
+  | 'cool'
+  | 'talk'
+  | 'thinking'
+  | 'shocked'
+  | 'scared'
+  | 'angry'
+  | 'sad'
+  | 'cry'
+  | 'sleepy'
+  | 'dizzy';
+
+export type HairStyle =
+  | 'fade_top'
+  | 'braids'
+  | 'twists'
+  | 'flattop'
+  | 'afro'
+  | 'dreads';
+
+export type HatType = 'none' | 'cap' | 'bucket' | 'crown';
+export type GlassesType = 'none' | 'sunglasses' | 'round';
+export type PropType = 'none' | 'phone' | 'mic' | 'bag';
+
+export type ShirtPattern =
+  | 'solid'
+  | 'plaid'
+  | 'stripes'
+  | 'wax'
+  | 'sport'
+  | 'custom';
+
+export type ScenePresetId =
+  | 'avenue'
+  | 'marche'
+  | 'lagune'
+  | 'classe'
+  | 'salon'
+  | 'concert'
+  | 'foot'
+  | 'boulangerie'
+  | 'mairie'
+  | 'palais'
+  | 'rue_marchande'
+  | 'fete_nuit'
+  | 'snack';
+
+export type SceneObjectType =
+  | 'car_red'
+  | 'car_yellow'
+  | 'house'
+  | 'kiosk'
+  | 'tree'
+  | 'palm'
+  | 'bench'
+  | 'table'
+  | 'chair'
+  | 'streetlamp'
+  | 'speaker'
+  | 'ball'
+  | 'fountain_mini'
+  | 'crate';
+
+export interface SceneObject {
+  id: string;
+  type: SceneObjectType;
+  name: string;
+  x: number;
+  y: number;
+  z: number;
+  rotationY: number;
+  scale: number;
+  color: string;
+}
+
+export type SfxId =
+  | 'klaxon'
+  | 'rire'
+  | 'choc'
+  | 'applaudissements'
+  | 'whoosh'
+  | 'pop'
+  | 'tonnerre'
+  | 'victoire'
+  | 'sifflet'
+  | 'notif';
+
+export type VfxType = 'confetti' | 'hearts' | 'stars' | 'lightning' | 'smoke';
+
+export interface VfxClip {
+  id: string;
+  type: VfxType;
+  name: string;
+  start: number;
+  end: number;
+  targetCharId?: string;
+  intensity: number; // 0.3..1.5
+}
+
+export type LightingMood = 'sun' | 'golden' | 'sunset' | 'night';
+export type WeatherMode = 'clear' | 'rain' | 'wind';
+export type TransitionType = 'none' | 'fade' | 'zoom' | 'flash' | 'slide';
+export type SubtitleStyle = 'tiktok-yellow' | 'white-pop' | 'cyan-glow' | 'banner';
+export type AspectFormat = '9:16' | '16:9';
+export type VideoFilterPreset = 'none' | 'cinema' | 'warm' | 'cool' | 'retro' | 'bw' | 'vivid';
+export type ExportQuality = '720p' | '1080p';
+
+export type WorkspaceMode =
+  | 'montage'
+  | 'scene'
+  | 'characters'
+  | 'textures'
+  | 'voice'
+  | 'effects';
+
+export type HomeTab = 'projects' | 'templates' | 'characters';
+
+export interface CharacterActionClip {
+  id: string;
+  start: number;
+  end: number;
+  animation: AnimationType;
+  expression: ExpressionType;
+  walkSpeed: number;
+  targetX?: number;
+  targetZ?: number;
+  interactWithId?: string;
+  talkOverlay?: boolean;
+}
+
+export interface CharacterConfig {
+  id: string;
+  name: string;
+  x: number;
+  z: number;
+  rotationY: number;
+  walkSpeed: number;
+  scale: number;
+  skinColor: string;
+  hairColor: string;
+  hairStyle: HairStyle;
+  hat: HatType;
+  glasses: GlassesType;
+  prop: PropType;
+  shirtColor: string;
+  shirtAccentColor: string;
+  shirtPattern: ShirtPattern;
+  customShirtDataUrl?: string;
+  pantsColor: string;
+  shoeColor: string;
+  animation: AnimationType;
+  expression: ExpressionType;
+  actionClips: CharacterActionClip[];
+}
+
+export interface SubtitleItem {
+  id: string;
+  text: string;
+  start: number;
+  end: number;
+  style: SubtitleStyle;
+  positionY: number;
+  speakerId?: string;
+  showBubble?: boolean;
+  karaoke?: boolean;
+}
+
+export interface CameraKeyframe {
+  id: string;
+  label: string;
+  time: number;
+  position: [number, number, number];
+  target: [number, number, number];
+  fov: number;
+}
+
+export interface SceneCharacterState {
+  x: number;
+  z: number;
+  rotationY: number;
+  walkSpeed: number;
+  scale: number;
+  animation: AnimationType;
+  expression: ExpressionType;
+  visible: boolean;
+}
+
+export interface SceneItem {
+  id: string;
+  name: string;
+  start: number;
+  end: number;
+  scenePreset: ScenePresetId;
+  lighting: LightingMood;
+  weather: WeatherMode;
+  transition: TransitionType;
+  transitionDuration: number;
+  busEnabled: boolean;
+  motoEnabled: boolean;
+  carEnabled: boolean;
+  crowdEnabled: boolean;
+  characterStates?: Record<string, SceneCharacterState>;
+}
+
+export interface AudioClip {
+  id: string;
+  name: string;
+  kind: 'music' | 'voiceover' | 'sfx';
+  start: number;
+  end: number;
+  offset: number;
+  volume: number;
+  mediaId?: string;
+  sfxId?: SfxId;
+  color: string;
+}
+
+export interface StudioProject {
+  id: string;
+  title: string;
+  createdAt: number;
+  updatedAt: number;
+  duration: number;
+  format: AspectFormat;
+  scenePreset: ScenePresetId;
+  lighting: LightingMood;
+  weather: WeatherMode;
+  busSpeed: number;
+  busEnabled: boolean;
+  motoEnabled: boolean;
+  carEnabled: boolean;
+  fountainHeight: number;
+  crowdEnabled: boolean;
+  autoCamera: boolean;
+  cameraShakeEnabled: boolean;
+  audioEnabled: boolean;
+  audioVolume: number;
+  lipSyncEnabled: boolean;
+  speechEnabled: boolean;
+  bubblesEnabled: boolean;
+  subtitlesEnabled: boolean;
+  subtitleScale: number;
+  subtitlePositionY: number;
+  filterPreset: VideoFilterPreset;
+  brightness: number;
+  contrast: number;
+  saturation: number;
+  vignette: number;
+  exportQuality: ExportQuality;
+  showGuideFrame: boolean;
+  scenes: SceneItem[];
+  sceneObjects: SceneObject[];
+  characters: CharacterConfig[];
+  subtitles: SubtitleItem[];
+  audioClips: AudioClip[];
+  vfxClips: VfxClip[];
+  cameraKeyframes: CameraKeyframe[];
+}
+
+export interface SavedCharacterRecord {
+  id: string;
+  name: string;
+  savedAt: number;
+  config: CharacterConfig;
+}
+
+export interface SavedTextureRecord {
+  id: string;
+  name: string;
+  savedAt: number;
+  dataUrl: string;
+  primaryColor: string;
+}
+
+export interface MediaRecord {
+  id: string;
+  name: string;
+  mimeType: string;
+  duration: number;
+  blob: Blob;
+  savedAt: number;
+}
+
+export type TimelineClipRef =
+  | { kind: 'scene'; id: string }
+  | { kind: 'action'; charId: string; id: string }
+  | { kind: 'subtitle'; id: string }
+  | { kind: 'audio'; id: string }
+  | { kind: 'vfx'; id: string }
+  | { kind: 'camera'; id: string };
+
+export interface ClipboardClip {
+  kind: 'scene' | 'action' | 'subtitle' | 'audio' | 'vfx' | 'camera';
+  payload:
+    | SceneItem
+    | CharacterActionClip
+    | SubtitleItem
+    | AudioClip
+    | VfxClip
+    | CameraKeyframe;
+  sourceCharId?: string;
+}
+
+export interface CameraPresetOption {
+  id: string;
+  label: string;
+  position: [number, number, number];
+  target: [number, number, number];
+  fov: number;
+}
+
+export interface StoryTemplate {
+  id: string;
+  label: string;
+  desc: string;
+  category: string;
+  project: StudioProject;
+}
+
+export interface BubbleScreenProjection {
+  visible: boolean;
+  x: number;
+  y: number;
+  text: string;
+  speakerName: string;
+  progress: number;
+}
+
+export interface TransitionOverlayState {
+  type: TransitionType;
+  amount: number;
+}
+
+export interface VoiceRecordingState {
+  phase: 'idle' | 'countdown' | 'recording';
+  countdown: number;
+  startTime: number;
+  elapsed: number;
+}

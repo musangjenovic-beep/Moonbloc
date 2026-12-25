@@ -1,0 +1,6 @@
+{
+  "name": "KinoBlok Studio",
+  "description": "Studio 3D interactif en français propulsé par Three.js pour créer et exporter des vidéos animées style blocky avec personnages articulés, décors urbains, caméra cinématique et sous-titres synchronisés.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
