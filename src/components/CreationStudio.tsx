@@ -2,12 +2,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownToLine,
   Box,
+  CheckSquare,
+  ChevronDown,
+  ChevronRight,
   CircleDot,
   Copy,
   Download,
   Eye,
   EyeOff,
   FlipHorizontal2,
+  FolderPlus,
   Grid3X3,
   Home,
   Lock,
@@ -20,8 +24,10 @@ import {
   RotateCw,
   Save,
   Sparkles,
+  Square,
   Trash2,
   Undo2,
+  Ungroup,
   Unlock,
   Upload,
   User,
@@ -54,6 +60,7 @@ import {
   type CreationPreview3DHandle,
   type GizmoMode,
   type GizmoSpace,
+  type PartTransformUpdate,
 } from './CreationPreview3D';
 import type {
   BottomStyle,
@@ -302,7 +309,7 @@ export function CreationStudio({
   const [charDraft, setCharDraft] = useState<CharacterConfig>(() => makeFreshCharacter());
   const [editingCharId, setEditingCharId] = useState<string | null>(null);
 
-  // Blender-style 3D asset builder state
+  // 3D asset builder state
   const initialAsset = useMemo(() => makeFreshAsset('object'), []);
   const [assetName, setAssetName] = useState(initialAsset.name);
   const [assetPrimaryColor, setAssetPrimaryColor] = useState(initialAsset.primaryColor);
@@ -310,9 +317,11 @@ export function CreationStudio({
     initialAsset.subCategory
   );
   const [assetParts, setAssetParts] = useState<CustomAssetPart[]>(initialAsset.parts);
-  const [selectedPartId, setSelectedPartId] = useState<string | null>(
-    initialAsset.parts[0]?.id ?? null
+  const [selectedPartIds, setSelectedPartIds] = useState<string[]>(
+    initialAsset.parts[0] ? [initialAsset.parts[0].id] : []
   );
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [groupNameDraft, setGroupNameDraft] = useState('');
   const [editingAssetId, setEditingAssetId] = useState<string | null>(null);
 
   // Viewport tools
@@ -322,7 +331,7 @@ export function CreationStudio({
   const [showGrid, setShowGrid] = useState(true);
   const [libraryFilter, setLibraryFilter] = useState<LibraryFilter>('all');
 
-  // Undo / Redo history for asset modeling
+  // Undo / Redo history
   const [undoStack, setUndoStack] = useState<CustomAssetPart[][]>([]);
   const [redoStack, setRedoStack] = useState<CustomAssetPart[][]>([]);
   const dragSnapshotRef = useRef<CustomAssetPart[] | null>(null);
@@ -379,7 +388,7 @@ export function CreationStudio({
       setAssetPrimaryColor(fresh.primaryColor);
       setAssetSubCategory(fresh.subCategory);
       setAssetParts(fresh.parts);
-      setSelectedPartId(fresh.parts[0]?.id ?? null);
+      setSelectedPartIds(fresh.parts[0] ? [fresh.parts[0].id] : []);
       setEditingAssetId(null);
       setUndoStack([]);
       setRedoStack([]);
@@ -461,9 +470,49 @@ export function CreationStudio({
     setEditingCharId(rec.id);
   };
 
-  // Asset handlers
-  const selectedPart = assetParts.find((p) => p.id === selectedPartId) ?? assetParts[0];
+  // Selection helpers
+  const selectedParts = useMemo(
+    () => assetParts.filter((p) => selectedPartIds.includes(p.id)),
+    [assetParts, selectedPartIds]
+  );
+  const selectedPart = selectedParts.length === 1 ? selectedParts[0] : null;
+  const isMultiSelected = selectedParts.length >= 2;
+  const sharedGroupName = useMemo(() => {
+    if (selectedParts.length === 0) return '';
+    const first = selectedParts[0].group?.trim() || '';
+    return selectedParts.every((p) => (p.group?.trim() || '') === first) ? first : '';
+  }, [selectedParts]);
 
+  useEffect(() => {
+    setGroupNameDraft(sharedGroupName);
+  }, [sharedGroupName, selectedPartIds.join(',')]);
+
+  const handleSelectPart = useCallback((id: string | null, additive = false) => {
+    if (!id) {
+      setSelectedPartIds([]);
+      return;
+    }
+    setSelectedPartIds((prev) => {
+      if (!additive) return [id];
+      return prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id];
+    });
+  }, []);
+
+  const handleSelectGroup = useCallback(
+    (groupName: string, items: CustomAssetPart[], additive = false) => {
+      const ids = items.map((p) => p.id);
+      setSelectedPartIds((prev) => {
+        if (!additive) return ids;
+        const allSelected = ids.every((id) => prev.includes(id));
+        if (allSelected) return prev.filter((id) => !ids.includes(id));
+        return Array.from(new Set([...prev, ...ids]));
+      });
+      setGroupNameDraft(groupName === 'Sans groupe' ? '' : groupName);
+    },
+    []
+  );
+
+  // Asset handlers
   const handleApplyBlueprint = (blueprintId: string) => {
     const bp = ASSET_BLUEPRINTS.find((b) => b.id === blueprintId);
     if (!bp) return;
@@ -472,7 +521,7 @@ export function CreationStudio({
     setAssetPrimaryColor(bp.primaryColor);
     setAssetSubCategory(bp.subCategory);
     setAssetName(bp.label);
-    setSelectedPartId(cloned[0]?.id ?? null);
+    setSelectedPartIds(cloned[0] ? [cloned[0].id] : []);
     setEditingAssetId(null);
     showNotice(`Gabarit « ${bp.label} » chargé.`);
   };
@@ -485,16 +534,35 @@ export function CreationStudio({
     }
   };
 
+  const updateSelectedParts = (patch: Partial<CustomAssetPart>, pushHistory = true) => {
+    if (selectedPartIds.length === 0) return;
+    const idSet = new Set(selectedPartIds);
+    const fn = (prev: CustomAssetPart[]) => prev.map((p) => (idSet.has(p.id) ? { ...p, ...patch } : p));
+    if (pushHistory) commitParts(fn);
+    else setAssetParts(fn);
+  };
+
   const handleViewportTransform = useCallback(
-    (id: string, patch: Partial<CustomAssetPart>, commit: boolean) => {
+    (updates: PartTransformUpdate[], commit: boolean) => {
+      if (updates.length === 0) return;
+      const map = new Map(updates.map((u) => [u.id, u.patch]));
+
       if (!commit) {
         if (!dragSnapshotRef.current) {
           setAssetParts((prev) => {
             dragSnapshotRef.current = cloneParts(prev);
-            return prev.map((p) => (p.id === id ? { ...p, ...patch } : p));
+            return prev.map((p) => {
+              const patch = map.get(p.id);
+              return patch ? { ...p, ...patch } : p;
+            });
           });
         } else {
-          setAssetParts((prev) => prev.map((p) => (p.id === id ? { ...p, ...patch } : p)));
+          setAssetParts((prev) =>
+            prev.map((p) => {
+              const patch = map.get(p.id);
+              return patch ? { ...p, ...patch } : p;
+            })
+          );
         }
         return;
       }
@@ -505,9 +573,170 @@ export function CreationStudio({
         setUndoStack((hist) => [...hist.slice(-(MAX_UNDO_HISTORY - 1)), snap]);
         setRedoStack([]);
       }
-      setAssetParts((prev) => prev.map((p) => (p.id === id ? { ...p, ...patch } : p)));
+      setAssetParts((prev) =>
+        prev.map((p) => {
+          const patch = map.get(p.id);
+          return patch ? { ...p, ...patch } : p;
+        })
+      );
     },
     []
+  );
+
+  // Grouping / Ungrouping
+  const handleGroupSelected = useCallback(
+    (explicitName?: string) => {
+      if (selectedPartIds.length < 2) {
+        showNotice('Sélectionnez au moins 2 pièces (Ctrl+clic ou cases) pour les grouper.');
+        return;
+      }
+      const existingGroups = new Set(
+        assetParts.map((p) => p.group?.trim()).filter((g): g is string => Boolean(g))
+      );
+      let finalName = (explicitName ?? groupNameDraft).trim();
+      if (!finalName) {
+        let idx = existingGroups.size + 1;
+        while (existingGroups.has(`Groupe ${idx}`)) idx++;
+        finalName = `Groupe ${idx}`;
+      }
+      const idSet = new Set(selectedPartIds);
+      commitParts((prev) =>
+        prev.map((p) => (idSet.has(p.id) ? { ...p, group: finalName } : p))
+      );
+      setGroupNameDraft(finalName);
+      setCollapsedGroups((prev) => ({ ...prev, [finalName]: false }));
+      showNotice(`${selectedPartIds.length} pièces regroupées dans « ${finalName} ».`);
+    },
+    [selectedPartIds, assetParts, groupNameDraft, commitParts, showNotice]
+  );
+
+  const handleUngroupSelected = useCallback(() => {
+    if (selectedPartIds.length === 0) return;
+    const idSet = new Set(selectedPartIds);
+    commitParts((prev) => prev.map((p) => (idSet.has(p.id) ? { ...p, group: undefined } : p)));
+    setGroupNameDraft('');
+    showNotice('Pièces dégroupées.');
+  }, [selectedPartIds, commitParts, showNotice]);
+
+  const handleRenameGroup = (oldName: string, newName: string) => {
+    const clean = newName.trim();
+    if (!clean || clean === oldName) return;
+    commitParts((prev) =>
+      prev.map((p) => ((p.group?.trim() || '') === oldName ? { ...p, group: clean } : p))
+    );
+    showNotice(`Groupe renommé en « ${clean} ».`);
+  };
+
+  const handleDuplicateSelection = useCallback(
+    (targetParts?: CustomAssetPart[]) => {
+      const source = targetParts ?? selectedParts;
+      if (source.length === 0) return;
+      const stamp = `${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+      const singleGroup =
+        source.length > 1 && source[0].group && source.every((p) => p.group === source[0].group)
+          ? `${source[0].group} (copie)`
+          : undefined;
+      const copies: CustomAssetPart[] = source.map((p, i) => ({
+        ...p,
+        id: `part-${stamp}-${i}`,
+        label: source.length === 1 ? `${p.label} (copie)` : p.label,
+        x: Number((p.x + (source.length === 1 ? 0.5 : 0.9)).toFixed(2)),
+        group: singleGroup ?? p.group,
+        mirrorId: undefined,
+      }));
+      commitParts((prev) => [...prev, ...copies]);
+      setSelectedPartIds(copies.map((c) => c.id));
+      showNotice(
+        copies.length > 1 ? `${copies.length} pièces dupliquées.` : 'Pièce dupliquée.'
+      );
+    },
+    [selectedParts, commitParts, showNotice]
+  );
+
+  const handleMirrorSelection = useCallback(
+    (axis: 'x' | 'z', targetParts?: CustomAssetPart[]) => {
+      const source = targetParts ?? selectedParts;
+      if (source.length === 0) return;
+      const stamp = `${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+      const isSameGroup =
+        source.length > 1 && source[0].group && source.every((p) => p.group === source[0].group);
+      const mirrorGroup = isSameGroup
+        ? `${source[0].group} (Miroir ${axis.toUpperCase()})`
+        : undefined;
+      const mirrored = source.map((p, i) => {
+        const m = createMirroredPart(p, axis);
+        return {
+          ...m,
+          id: `part-${stamp}-m-${i}`,
+          group: mirrorGroup ?? m.group,
+        };
+      });
+      commitParts((prev) => [...prev, ...mirrored]);
+      setSelectedPartIds(mirrored.map((m) => m.id));
+      showNotice(
+        mirrored.length > 1
+          ? `Groupe miroir ${axis.toUpperCase()} créé (${mirrored.length} pièces).`
+          : `Copie miroir ${axis.toUpperCase()} créée.`
+      );
+    },
+    [selectedParts, commitParts, showNotice]
+  );
+
+  const handleNudgeSelection = (axis: 'x' | 'y' | 'z', delta: number) => {
+    if (selectedPartIds.length === 0) return;
+    const idSet = new Set(selectedPartIds);
+    commitParts((prev) =>
+      prev.map((p) => {
+        if (!idSet.has(p.id) || p.locked) return p;
+        const val = axis === 'y' ? Math.max(0, p.y + delta) : p[axis] + delta;
+        return { ...p, [axis]: Number(val.toFixed(2)) };
+      })
+    );
+  };
+
+  const handleGroundIds = (ids: string[]) => {
+    if (ids.length === 0) return;
+    const idSet = new Set(ids);
+    const targets = assetParts.filter((p) => idSet.has(p.id) && p.visible !== false);
+    if (targets.length === 0) return;
+    let minY = Infinity;
+    for (const p of targets) {
+      const isWheelSideways =
+        (p.shape === 'tire' || p.shape === 'rim' || p.shape === 'cylinder' || p.shape === 'axle') &&
+        Math.max(Math.abs(Math.sin(p.rotX ?? 0)), Math.abs(Math.sin(p.rotZ ?? 0))) > 0.5;
+      const bottom =
+        p.shape === 'roof_gable' || p.shape === 'arch' || p.shape === 'fender'
+          ? p.y
+          : p.y - (isWheelSideways ? Math.max(p.w, p.d) / 2 : p.h / 2);
+      if (bottom < minY) minY = bottom;
+    }
+    if (!Number.isFinite(minY) || Math.abs(minY) < 0.01) return;
+    commitParts((prev) =>
+      prev.map((p) =>
+        idSet.has(p.id) ? { ...p, y: Number(Math.max(0, p.y - minY).toFixed(2)) } : p
+      )
+    );
+    showNotice('Sélection posée au sol.');
+  };
+
+  const handleDeleteIds = useCallback(
+    (ids: string[]) => {
+      if (ids.length === 0) return;
+      const idSet = new Set(ids);
+      commitParts((prev) => {
+        const next = prev.filter((p) => !idSet.has(p.id) || p.locked);
+        if (next.length === 0) {
+          showNotice('Le modèle doit conserver au moins une pièce.');
+          return prev;
+        }
+        setSelectedPartIds((curr) => {
+          const filtered = curr.filter((id) => !idSet.has(id));
+          return filtered.length > 0 ? filtered : [next[0].id];
+        });
+        return next;
+      });
+    },
+    [commitParts, showNotice]
   );
 
   const handleAddPart = (shape: CustomAssetPartShape = 'box') => {
@@ -548,11 +777,11 @@ export function CreationStudio({
       material: cfg.mat,
       visible: true,
       locked: false,
-      group: shape === 'tire' || shape === 'rim' || shape === 'axle' ? 'Roues' : 'Pièces',
+      group: sharedGroupName || undefined,
       detail: cfg.detail,
     };
     commitParts((prev) => [...prev, newPart]);
-    setSelectedPartId(newPart.id);
+    setSelectedPartIds([newPart.id]);
   };
 
   const handleAddWheelPreset = (presetId: 'city' | 'sport' | 'suv' | 'moto') => {
@@ -564,80 +793,11 @@ export function CreationStudio({
     const groupName = `Roue ${existingWheels + 1}`;
     const wheelParts = buildWheelAssemblyParts(preset, existingWheels === 0 ? 0 : side, axleZ, groupName);
     commitParts((prev) => [...prev, ...wheelParts]);
-    setSelectedPartId(wheelParts[0].id);
-    showNotice(`${groupName} (${preset.label}) ajoutée.`);
+    setSelectedPartIds(wheelParts.map((p) => p.id));
+    showNotice(`${groupName} (${preset.label}) ajoutée et groupée.`);
   };
 
-  const handleDuplicatePart = useCallback(
-    (part: CustomAssetPart) => {
-      const copy: CustomAssetPart = {
-        ...part,
-        id: `part-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-        label: `${part.label} (copie)`,
-        x: Number((part.x + 0.5).toFixed(2)),
-        mirrorId: undefined,
-      };
-      commitParts((prev) => [...prev, copy]);
-      setSelectedPartId(copy.id);
-    },
-    [commitParts]
-  );
-
-  const handleMirrorPart = (part: CustomAssetPart, axis: 'x' | 'z') => {
-    const mirrored = createMirroredPart(part, axis);
-    commitParts((prev) => [...prev, mirrored]);
-    setSelectedPartId(mirrored.id);
-    showNotice(`Copie miroir ${axis.toUpperCase()} créée.`);
-  };
-
-  const handleGroundPart = (part: CustomAssetPart) => {
-    // Grounding heuristic matching each primitive's local origin
-    const rx = Math.abs(Math.sin(part.rotX ?? 0));
-    const rz = Math.abs(Math.sin(part.rotZ ?? 0));
-    let halfHeight = part.h / 2;
-    if (part.shape === 'roof_gable' || part.shape === 'fender' || part.shape === 'arch') {
-      halfHeight = 0;
-    } else if (part.shape === 'tire' || part.shape === 'rim' || part.shape === 'cylinder' || part.shape === 'axle') {
-      const effectiveRadius = Math.max(part.w, part.d) / 2;
-      halfHeight = Math.max(rx, rz) > 0.5 ? effectiveRadius : part.h / 2;
-    }
-    updatePart(part.id, { y: Number(Math.max(0, halfHeight).toFixed(2)) }, true);
-  };
-
-  const handleGroundAll = () => {
-    if (assetParts.length === 0) return;
-    let minY = Infinity;
-    for (const p of assetParts) {
-      if (p.visible === false) continue;
-      const isWheelSideways =
-        (p.shape === 'tire' || p.shape === 'rim' || p.shape === 'cylinder' || p.shape === 'axle') &&
-        Math.max(Math.abs(Math.sin(p.rotX ?? 0)), Math.abs(Math.sin(p.rotZ ?? 0))) > 0.5;
-      const bottom =
-        p.shape === 'roof_gable' || p.shape === 'arch' || p.shape === 'fender'
-          ? p.y
-          : p.y - (isWheelSideways ? Math.max(p.w, p.d) / 2 : p.h / 2);
-      if (bottom < minY) minY = bottom;
-    }
-    if (!Number.isFinite(minY) || Math.abs(minY) < 0.01) return;
-    commitParts((prev) =>
-      prev.map((p) => ({ ...p, y: Number(Math.max(0, p.y - minY).toFixed(2)) }))
-    );
-    showNotice('Modèle posé à ras du sol.');
-  };
-
-  const handleDeletePart = useCallback(
-    (id: string) => {
-      commitParts((prev) => {
-        if (prev.length <= 1) return prev;
-        const next = prev.filter((p) => p.id !== id);
-        if (selectedPartId === id) setSelectedPartId(next[0]?.id ?? null);
-        return next;
-      });
-    },
-    [commitParts, selectedPartId]
-  );
-
-  // Blender-like keyboard shortcuts (G/R/S, Ctrl+Z/Y, Shift+D, Delete)
+  // Keyboard shortcuts
   useEffect(() => {
     if (kind === 'character') return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -646,37 +806,50 @@ export function CreationStudio({
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) {
         return;
       }
-
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+      const key = e.key.toLowerCase();
+      if ((e.ctrlKey || e.metaKey) && key === 'z') {
         e.preventDefault();
         if (e.shiftKey) handleRedo();
         else handleUndo();
-        return;
-      }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+      } else if ((e.ctrlKey || e.metaKey) && key === 'y') {
         e.preventDefault();
         handleRedo();
-        return;
-      }
-
-      const key = e.key.toLowerCase();
-      if (key === 'g' && !e.ctrlKey && !e.metaKey) {
+      } else if ((e.ctrlKey || e.metaKey) && key === 'g') {
+        e.preventDefault();
+        if (e.shiftKey) handleUngroupSelected();
+        else handleGroupSelected();
+      } else if ((e.ctrlKey || e.metaKey) && key === 'a') {
+        e.preventDefault();
+        setSelectedPartIds(assetParts.map((p) => p.id));
+      } else if (key === 'g' && !e.ctrlKey && !e.metaKey) {
         setGizmoMode('translate');
       } else if (key === 'r' && !e.ctrlKey && !e.metaKey) {
         setGizmoMode('rotate');
       } else if (key === 's' && !e.ctrlKey && !e.metaKey) {
         setGizmoMode('scale');
-      } else if (e.shiftKey && key === 'd' && selectedPart) {
+      } else if (e.shiftKey && key === 'd' && selectedPartIds.length > 0) {
         e.preventDefault();
-        handleDuplicatePart(selectedPart);
-      } else if ((key === 'delete' || key === 'backspace') && selectedPart && !selectedPart.locked) {
+        handleDuplicateSelection();
+      } else if ((key === 'delete' || key === 'backspace') && selectedPartIds.length > 0) {
         e.preventDefault();
-        handleDeletePart(selectedPart.id);
+        handleDeleteIds(selectedPartIds);
+      } else if (key === 'escape') {
+        setSelectedPartIds([]);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [kind, selectedPart, handleUndo, handleRedo, handleDuplicatePart, handleDeletePart]);
+  }, [
+    kind,
+    assetParts,
+    selectedPartIds,
+    handleUndo,
+    handleRedo,
+    handleGroupSelected,
+    handleUngroupSelected,
+    handleDuplicateSelection,
+    handleDeleteIds,
+  ]);
 
   const handleSaveAsset = () => {
     const category: CustomAssetCategory = kind === 'house' ? 'house' : 'object';
@@ -706,13 +879,13 @@ export function CreationStudio({
     setAssetPrimaryColor(rec.primaryColor);
     setAssetSubCategory(rec.subCategory ?? (rec.category === 'house' ? 'building' : 'prop'));
     setAssetParts(cloned);
-    setSelectedPartId(cloned[0]?.id ?? null);
+    setSelectedPartIds(cloned[0] ? [cloned[0].id] : []);
     setEditingAssetId(rec.id);
     setUndoStack([]);
     setRedoStack([]);
   };
 
-  // JSON Export & Import for sharing parts offline
+  // JSON Export & Import
   const handleExportCurrentJson = () => {
     const category: CustomAssetCategory = kind === 'house' ? 'house' : 'object';
     const payload = {
@@ -768,7 +941,7 @@ export function CreationStudio({
         material: (p.material ?? 'matte') as CustomAssetMaterial,
         visible: p.visible !== false,
         locked: Boolean(p.locked),
-        group: typeof p.group === 'string' ? p.group : undefined,
+        group: typeof p.group === 'string' && p.group.trim() ? p.group.trim() : undefined,
         detail: typeof p.detail === 'number' ? p.detail : undefined,
       }));
       setKind(nextKind);
@@ -776,7 +949,7 @@ export function CreationStudio({
       setAssetPrimaryColor(parsed.primaryColor || sanitizedParts[0].color);
       setAssetSubCategory(parsed.subCategory ?? (nextKind === 'house' ? 'building' : 'prop'));
       setAssetParts(sanitizedParts);
-      setSelectedPartId(sanitizedParts[0].id);
+      setSelectedPartIds([sanitizedParts[0].id]);
       setEditingAssetId(null);
       setUndoStack([]);
       setRedoStack([]);
@@ -790,7 +963,7 @@ export function CreationStudio({
   const groupedParts = useMemo(() => {
     const map = new Map<string, CustomAssetPart[]>();
     for (const part of assetParts) {
-      const g = part.group?.trim() || 'Général';
+      const g = part.group?.trim() || 'Sans groupe';
       const list = map.get(g) ?? [];
       list.push(part);
       map.set(g, list);
@@ -821,7 +994,7 @@ export function CreationStudio({
   });
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       <input
         ref={fileInputRef}
         type="file"
@@ -830,12 +1003,12 @@ export function CreationStudio({
         className="hidden"
       />
 
-      {/* Top Mode Switcher */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex rounded-xl border border-white/15 bg-[#101622] p-1">
+      {/* Mode Switcher Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="inline-flex rounded-lg border border-white/15 bg-[#101622] p-0.5">
           {[
-            { id: 'object' as const, label: 'Atelier 3D / Pièces & Pneus', icon: Box, count: savedAssets.filter((a) => a.category === 'object').length },
-            { id: 'house' as const, label: 'Maisons & Bâtiments', icon: Home, count: savedAssets.filter((a) => a.category === 'house').length },
+            { id: 'object' as const, label: 'Pièces & Roues', icon: Box, count: savedAssets.filter((a) => a.category === 'object').length },
+            { id: 'house' as const, label: 'Bâtiments', icon: Home, count: savedAssets.filter((a) => a.category === 'house').length },
             { id: 'character' as const, label: 'Personnage', icon: User, count: savedCharacters.length },
           ].map((tabItem) => {
             const Icon = tabItem.icon;
@@ -845,7 +1018,7 @@ export function CreationStudio({
                 key={tabItem.id}
                 type="button"
                 onClick={() => switchKind(tabItem.id)}
-                className={`inline-flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
                   active
                     ? 'bg-amber-500 text-[#111318]'
                     : 'text-white/75 hover:bg-white/[0.08] hover:text-white'
@@ -862,81 +1035,50 @@ export function CreationStudio({
         </div>
 
         {feedback && (
-          <div className="rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-medium text-emerald-200">
+          <div className="rounded-md border border-emerald-400/40 bg-emerald-500/15 px-3 py-1 text-xs font-medium text-emerald-200">
             {feedback}
           </div>
         )}
       </div>
 
       {kind === 'character' ? (
-        /* Character Builder (kept crisp & lag-free) */
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-          <div className="flex flex-col gap-3 lg:col-span-5">
-            <div className="h-[380px] lg:h-[490px]">
-              <CreationPreview3D mode="character" characterConfig={charDraft} />
-            </div>
-            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-white/15 bg-[#101622] p-3">
-              <input
-                type="text"
-                value={charDraft.name}
-                onChange={(e) => updateChar({ name: e.target.value })}
-                placeholder="Nom du personnage"
-                className="min-w-[140px] flex-1 rounded-lg border border-white/15 bg-black/40 px-3 py-2 text-xs text-white placeholder:text-white/40 focus:border-amber-500 focus:outline-none"
-              />
-              <button
-                type="button"
-                onClick={handleResetChar}
-                title="Nouveau modèle"
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.06] px-3 text-xs font-medium text-white/80 hover:bg-white/[0.12] hover:text-white cursor-pointer"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Nouveau</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleSaveChar}
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-amber-500 px-4 text-xs font-bold text-[#111318] hover:bg-amber-400 cursor-pointer"
-              >
-                <Save className="h-3.5 w-3.5" />
-                <span>{editingCharId ? 'Mettre à jour' : 'Enregistrer'}</span>
-              </button>
-            </div>
-          </div>
-
-          <div className="max-h-[560px] overflow-y-auto studio-scroll rounded-xl border border-white/15 bg-[#101622] p-4 lg:col-span-7 space-y-4 text-xs">
+        /* TRUE 3-COLUMN 3D SOFTWARE LAYOUT FOR CHARACTERS TOO */
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-[240px_minmax(0,1fr)_265px] xl:grid-cols-[270px_minmax(0,1fr)_295px]">
+          {/* LEFT PANEL: Styles & Outfits */}
+          <div className="flex max-h-[calc(100vh-190px)] min-h-[460px] flex-col gap-3 overflow-y-auto studio-scroll rounded-xl border border-white/15 bg-[#101622] p-3 text-xs">
             <div>
               <div className="mb-1.5 inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-amber-300/85">
                 <Sparkles className="h-3 w-3" /> Styles rapides
               </div>
-              <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6">
+              <div className="grid grid-cols-2 gap-1.5">
                 {QUICK_LOOKS.map((look) => (
                   <button
                     key={look.id}
                     type="button"
                     onClick={() => updateChar(look.patch)}
-                    className="flex flex-col items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] hover:border-amber-400/70 hover:bg-amber-500/10 px-1.5 py-2 text-[10px] font-medium text-white/85 cursor-pointer"
+                    className="flex items-center gap-1.5 rounded-md border border-white/10 bg-white/[0.04] hover:border-amber-400/70 hover:bg-amber-500/10 px-2 py-1.5 text-[10px] font-medium text-white/85 cursor-pointer"
                   >
                     <span
-                      className="h-4 w-4 rounded-full border border-white/30"
+                      className="h-3.5 w-3.5 shrink-0 rounded-full border border-white/30"
                       style={{ backgroundColor: look.swatch }}
                     />
-                    <span className="truncate w-full text-center">{look.label}</span>
+                    <span className="truncate">{look.label}</span>
                   </button>
                 ))}
               </div>
             </div>
 
-            <div className="border-t border-white/10 pt-3">
+            <div className="border-t border-white/10 pt-2.5">
               <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-white/60">
                 Tenue &amp; haut ({PATTERN_OPTIONS.length})
               </div>
-              <div className="grid max-h-40 grid-cols-3 gap-1 overflow-y-auto studio-scroll pr-0.5 sm:grid-cols-4">
+              <div className="grid max-h-56 grid-cols-2 gap-1 overflow-y-auto studio-scroll pr-0.5">
                 {PATTERN_OPTIONS.map((pt) => (
                   <button
                     key={pt.id}
                     type="button"
                     onClick={() => handleSelectPattern(pt.id)}
-                    className={`rounded-md border px-1.5 py-1.5 text-[10px] leading-tight cursor-pointer ${
+                    className={`rounded border px-1.5 py-1.5 text-[10px] leading-tight cursor-pointer ${
                       charDraft.shirtPattern === pt.id
                         ? 'border-amber-500 bg-amber-500/20 text-amber-200 font-semibold'
                         : 'border-white/10 bg-white/[0.04] text-white/75 hover:text-white'
@@ -948,11 +1090,11 @@ export function CreationStudio({
               </div>
             </div>
 
-            <div className="border-t border-white/10 pt-3">
+            <div className="border-t border-white/10 pt-2.5">
               <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-white/60">
                 Bas / Culotte / Robe
               </div>
-              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+              <div className="grid grid-cols-2 gap-1">
                 {BOTTOM_STYLE_OPTIONS.map((b) => {
                   const active = (charDraft.bottomStyle ?? 'pants') === b.id;
                   return (
@@ -960,7 +1102,7 @@ export function CreationStudio({
                       key={b.id}
                       type="button"
                       onClick={() => handleSelectBottom(b.id)}
-                      className={`rounded-md border px-2 py-1.5 text-[10px] font-medium cursor-pointer ${
+                      className={`rounded border px-1.5 py-1.5 text-[10px] font-medium cursor-pointer ${
                         active
                           ? 'border-sky-400 bg-sky-500/20 text-sky-200 font-semibold'
                           : 'border-white/10 bg-white/[0.04] text-white/75 hover:text-white'
@@ -972,16 +1114,52 @@ export function CreationStudio({
                 })}
               </div>
             </div>
+          </div>
 
-            <div className="grid grid-cols-2 gap-3 border-t border-white/10 pt-3 sm:grid-cols-3">
+          {/* CENTER: 3D CHARACTER VIEWPORT */}
+          <div className="flex flex-col gap-2">
+            <div className="h-[460px] md:h-[calc(100vh-242px)] min-h-[420px]">
+              <CreationPreview3D mode="character" characterConfig={charDraft} />
+            </div>
+            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-white/15 bg-[#101622] p-2.5">
+              <input
+                type="text"
+                value={charDraft.name}
+                onChange={(e) => updateChar({ name: e.target.value })}
+                placeholder="Nom du personnage"
+                className="min-w-[140px] flex-1 rounded-lg border border-white/15 bg-black/40 px-3 py-1.5 text-xs text-white placeholder:text-white/40 focus:border-amber-500 focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={handleResetChar}
+                title="Nouveau personnage"
+                className="inline-flex h-8 items-center gap-1 rounded-lg border border-white/15 bg-white/[0.06] px-2.5 text-xs font-medium text-white/80 hover:bg-white/[0.12] hover:text-white cursor-pointer"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveChar}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-amber-500 px-3.5 text-xs font-bold text-[#111318] hover:bg-amber-400 cursor-pointer"
+              >
+                <Save className="h-3.5 w-3.5" />
+                <span>{editingCharId ? 'Mettre à jour' : 'Enregistrer'}</span>
+              </button>
+            </div>
+          </div>
+
+          {/* RIGHT PANEL: Accessories & Free Colors */}
+          <div className="max-h-[calc(100vh-190px)] min-h-[460px] overflow-y-auto studio-scroll rounded-xl border border-white/15 bg-[#101622] p-3 space-y-3 text-xs">
+            <div className="border-b border-white/10 pb-1.5 text-[10px] font-bold uppercase tracking-wider text-amber-300">
+              Accessoires &amp; Couleurs
+            </div>
+            <div className="grid grid-cols-1 gap-2">
               <div>
-                <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-white/60">
-                  Coiffure
-                </label>
+                <label className="mb-1 block text-[10px] text-white/60">Coiffure</label>
                 <select
                   value={charDraft.hairStyle}
                   onChange={(e) => updateChar({ hairStyle: e.target.value as CharacterConfig['hairStyle'] })}
-                  className="w-full rounded-lg border border-white/15 bg-[#161c2c] px-2 py-1.5 text-xs text-white"
+                  className="w-full rounded-md border border-white/15 bg-[#161c2c] px-2 py-1 text-xs text-white"
                 >
                   {HAIR_OPTIONS.map((h) => (
                     <option key={h.id} value={h.id}>{h.label}</option>
@@ -989,13 +1167,11 @@ export function CreationStudio({
                 </select>
               </div>
               <div>
-                <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-white/60">
-                  Couronne / Chapeau
-                </label>
+                <label className="mb-1 block text-[10px] text-white/60">Couronne / Chapeau</label>
                 <select
                   value={charDraft.hat}
                   onChange={(e) => updateChar({ hat: e.target.value as CharacterConfig['hat'] })}
-                  className="w-full rounded-lg border border-white/15 bg-[#161c2c] px-2 py-1.5 text-xs text-white"
+                  className="w-full rounded-md border border-white/15 bg-[#161c2c] px-2 py-1 text-xs text-white"
                 >
                   {HAT_OPTIONS.map((h) => (
                     <option key={h.id} value={h.id}>{h.label}</option>
@@ -1003,49 +1179,45 @@ export function CreationStudio({
                 </select>
               </div>
               <div>
-                <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-white/60">
-                  Lunettes
-                </label>
+                <label className="mb-1 block text-[10px] text-white/60">Lunettes</label>
                 <select
                   value={charDraft.glasses}
                   onChange={(e) => updateChar({ glasses: e.target.value as CharacterConfig['glasses'] })}
-                  className="w-full rounded-lg border border-white/15 bg-[#161c2c] px-2 py-1.5 text-xs text-white"
+                  className="w-full rounded-md border border-white/15 bg-[#161c2c] px-2 py-1 text-xs text-white"
                 >
                   {GLASSES_OPTIONS.map((g) => (
                     <option key={g.id} value={g.id}>{g.label}</option>
                   ))}
                 </select>
               </div>
-              <div>
-                <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-white/60">
-                  Accessoire main
-                </label>
-                <select
-                  value={charDraft.prop}
-                  onChange={(e) => updateChar({ prop: e.target.value as CharacterConfig['prop'] })}
-                  className="w-full rounded-lg border border-white/15 bg-[#161c2c] px-2 py-1.5 text-xs text-white"
-                >
-                  {PROP_OPTIONS.map((p) => (
-                    <option key={p.id} value={p.id}>{p.label}</option>
-                  ))}
-                </select>
+              <div className="grid grid-cols-2 gap-1.5">
+                <div>
+                  <label className="mb-1 block text-[10px] text-white/60">Main</label>
+                  <select
+                    value={charDraft.prop}
+                    onChange={(e) => updateChar({ prop: e.target.value as CharacterConfig['prop'] })}
+                    className="w-full rounded-md border border-white/15 bg-[#161c2c] px-1.5 py-1 text-[11px] text-white"
+                  >
+                    {PROP_OPTIONS.map((p) => (
+                      <option key={p.id} value={p.id}>{p.label}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-[10px] text-white/60">Expression</label>
+                  <select
+                    value={charDraft.expression}
+                    onChange={(e) => updateChar({ expression: e.target.value as CharacterConfig['expression'] })}
+                    className="w-full rounded-md border border-white/15 bg-[#161c2c] px-1.5 py-1 text-[11px] text-white"
+                  >
+                    {EXPRESSION_OPTIONS.map((ex) => (
+                      <option key={ex.id} value={ex.id}>{ex.label}</option>
+                    ))}
+                  </select>
+                </div>
               </div>
-              <div>
-                <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-white/60">
-                  Expression
-                </label>
-                <select
-                  value={charDraft.expression}
-                  onChange={(e) => updateChar({ expression: e.target.value as CharacterConfig['expression'] })}
-                  className="w-full rounded-lg border border-white/15 bg-[#161c2c] px-2 py-1.5 text-xs text-white"
-                >
-                  {EXPRESSION_OPTIONS.map((ex) => (
-                    <option key={ex.id} value={ex.id}>{ex.label}</option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <div className="mb-1 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-white/60">
+              <label className="block pt-0.5">
+                <div className="mb-0.5 flex justify-between text-[10px] text-white/60">
                   <span>Taille</span>
                   <span className="font-mono text-white/85">{charDraft.scale.toFixed(2)}×</span>
                 </div>
@@ -1056,15 +1228,15 @@ export function CreationStudio({
                   step={0.05}
                   value={charDraft.scale}
                   onChange={(e) => updateChar({ scale: Number(e.target.value) })}
-                  className="w-full accent-amber-500 mt-1.5"
+                  className="w-full accent-amber-500"
                 />
-              </div>
+              </label>
             </div>
 
-            <div className="space-y-3 border-t border-white/10 pt-3">
-              <ColorField label="Couleur de tenue principale" value={charDraft.shirtColor} palette={SHIRT_PALETTE} onChange={(c) => updateChar({ shirtColor: c })} />
-              <ColorField label="Couleur secondaire / Accent" value={charDraft.shirtAccentColor} palette={SHIRT_PALETTE} onChange={(c) => updateChar({ shirtAccentColor: c })} />
-              <ColorField label="Bas / Robe / Culotte" value={charDraft.pantsColor} palette={PANTS_PALETTE} onChange={(c) => updateChar({ pantsColor: c })} />
+            <div className="space-y-2.5 border-t border-white/10 pt-2.5">
+              <ColorField label="Tenue principale" value={charDraft.shirtColor} palette={SHIRT_PALETTE} onChange={(c) => updateChar({ shirtColor: c })} />
+              <ColorField label="Accent" value={charDraft.shirtAccentColor} palette={SHIRT_PALETTE} onChange={(c) => updateChar({ shirtAccentColor: c })} />
+              <ColorField label="Bas / Robe" value={charDraft.pantsColor} palette={PANTS_PALETTE} onChange={(c) => updateChar({ pantsColor: c })} />
               <ColorField label="Peau" value={charDraft.skinColor} palette={SKIN_PALETTE} onChange={(c) => updateChar({ skinColor: c })} />
               <ColorField label="Cheveux" value={charDraft.hairColor} palette={HAIR_COLOR_PALETTE} onChange={(c) => updateChar({ hairColor: c })} />
               <ColorField label="Chaussures" value={charDraft.shoeColor} palette={SHOE_PALETTE} onChange={(c) => updateChar({ shoeColor: c })} />
@@ -1072,10 +1244,10 @@ export function CreationStudio({
           </div>
         </div>
       ) : (
-        /* BLENDER-STYLE 3D WORKSHOP */
+        /* TRUE FULL-WIDTH 3-COLUMN BLENDER / 3D SOFTWARE WORKBENCH */
         <div className="space-y-2.5">
-          {/* Compact Top Blender-style Toolbar */}
-          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-white/15 bg-[#101622] px-2.5 py-2">
+          {/* Compact Top Toolbar */}
+          <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-white/15 bg-[#101622] px-2.5 py-1.5">
             {/* Gizmo G/R/S */}
             <div className="flex items-center gap-1 border-r border-white/12 pr-2">
               {(
@@ -1093,14 +1265,14 @@ export function CreationStudio({
                     type="button"
                     onClick={() => setGizmoMode(tool.id)}
                     title={`${tool.label} (${tool.key})`}
-                    className={`inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 text-[11px] font-semibold cursor-pointer ${
+                    className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold cursor-pointer ${
                       active
                         ? 'bg-amber-500 text-[#111318]'
                         : 'bg-white/[0.05] text-white/75 hover:bg-white/[0.12] hover:text-white'
                     }`}
                   >
                     <Icon className="h-3.5 w-3.5" />
-                    <span className="hidden sm:inline">{tool.label}</span>
+                    <span className="hidden lg:inline">{tool.label}</span>
                     <span className={`font-mono text-[9px] ${active ? 'text-[#111318]/70' : 'text-white/40'}`}>
                       {tool.key}
                     </span>
@@ -1109,13 +1281,34 @@ export function CreationStudio({
               })}
             </div>
 
-            {/* Space & Snap */}
-            <div className="flex items-center gap-1.5 border-r border-white/12 pr-2">
+            {/* Grouping buttons directly in toolbar */}
+            <div className="flex items-center gap-1 border-r border-white/12 pr-2">
+              <button
+                type="button"
+                onClick={() => handleGroupSelected()}
+                disabled={selectedPartIds.length < 2}
+                title="Grouper les éléments sélectionnés (Ctrl+G)"
+                className="inline-flex items-center gap-1 rounded-md border border-sky-400/35 bg-sky-500/15 px-2 py-1 text-[10px] font-semibold text-sky-200 hover:bg-sky-500/25 disabled:opacity-35 cursor-pointer"
+              >
+                <FolderPlus className="h-3.5 w-3.5" /> Grouper
+              </button>
+              <button
+                type="button"
+                onClick={handleUngroupSelected}
+                disabled={selectedPartIds.length === 0 || !selectedParts.some((p) => p.group)}
+                title="Dégrouper la sélection (Ctrl+Shift+G)"
+                className="inline-flex items-center gap-1 rounded-md border border-white/12 bg-white/[0.05] px-2 py-1 text-[10px] font-semibold text-white/80 hover:bg-white/[0.12] disabled:opacity-35 cursor-pointer"
+              >
+                <Ungroup className="h-3.5 w-3.5" /> Dégrouper
+              </button>
+            </div>
+
+            {/* Space / Snap / Grid */}
+            <div className="flex items-center gap-1 border-r border-white/12 pr-2">
               <button
                 type="button"
                 onClick={() => setGizmoSpace((s) => (s === 'world' ? 'local' : 'world'))}
-                title="Basculer repère Monde / Local"
-                className="rounded-md border border-white/12 bg-black/35 px-2 py-1.5 text-[10px] font-semibold text-white/80 hover:border-amber-400/50 cursor-pointer"
+                className="rounded-md border border-white/12 bg-black/35 px-2 py-1 text-[10px] font-semibold text-white/80 hover:border-amber-400/50 cursor-pointer"
               >
                 {gizmoSpace === 'world' ? 'Monde' : 'Local'}
               </button>
@@ -1123,18 +1316,18 @@ export function CreationStudio({
                 value={snapStep}
                 onChange={(e) => setSnapStep(Number(e.target.value))}
                 title="Aimantation grille"
-                className="rounded-md border border-white/12 bg-[#161c2c] px-2 py-1.5 font-mono text-[10px] text-white/85"
+                className="rounded-md border border-white/12 bg-[#161c2c] px-1.5 py-1 font-mono text-[10px] text-white/85"
               >
-                <option value={0}>Aimant: Libre</option>
-                <option value={0.05}>Aimant: 0.05m</option>
-                <option value={0.1}>Aimant: 0.1m</option>
-                <option value={0.25}>Aimant: 0.25m</option>
+                <option value={0}>Libre</option>
+                <option value={0.05}>0.05m</option>
+                <option value={0.1}>0.1m</option>
+                <option value={0.25}>0.25m</option>
               </select>
               <button
                 type="button"
                 onClick={() => setShowGrid((v) => !v)}
                 title="Afficher / masquer la grille"
-                className={`flex h-7 w-7 items-center justify-center rounded-md border cursor-pointer ${
+                className={`flex h-6 w-6 items-center justify-center rounded border cursor-pointer ${
                   showGrid
                     ? 'border-amber-400/50 bg-amber-500/15 text-amber-200'
                     : 'border-white/12 bg-black/35 text-white/55'
@@ -1145,43 +1338,43 @@ export function CreationStudio({
             </div>
 
             {/* Mirror & Ground */}
-            {selectedPart && (
+            {selectedPartIds.length > 0 && (
               <div className="flex items-center gap-1 border-r border-white/12 pr-2">
                 <button
                   type="button"
-                  onClick={() => handleMirrorPart(selectedPart, 'x')}
-                  title="Dupliquer en miroir sur l’axe X (gauche/droite)"
-                  className="inline-flex items-center gap-1 rounded-md border border-white/12 bg-white/[0.05] px-2 py-1.5 text-[10px] font-semibold text-white/80 hover:border-sky-400/60 hover:text-sky-200 cursor-pointer"
+                  onClick={() => handleMirrorSelection('x')}
+                  title="Miroir X de la sélection / du groupe"
+                  className="inline-flex items-center gap-1 rounded-md border border-white/12 bg-white/[0.05] px-2 py-1 text-[10px] font-semibold text-white/80 hover:border-sky-400/60 hover:text-sky-200 cursor-pointer"
                 >
-                  <FlipHorizontal2 className="h-3.5 w-3.5" /> Miroir X
+                  <FlipHorizontal2 className="h-3 w-3" /> X
                 </button>
                 <button
                   type="button"
-                  onClick={() => handleMirrorPart(selectedPart, 'z')}
-                  title="Dupliquer en miroir sur l’axe Z (avant/arrière)"
-                  className="inline-flex items-center gap-1 rounded-md border border-white/12 bg-white/[0.05] px-2 py-1.5 text-[10px] font-semibold text-white/80 hover:border-sky-400/60 hover:text-sky-200 cursor-pointer"
+                  onClick={() => handleMirrorSelection('z')}
+                  title="Miroir Z de la sélection / du groupe"
+                  className="inline-flex items-center gap-1 rounded-md border border-white/12 bg-white/[0.05] px-2 py-1 text-[10px] font-semibold text-white/80 hover:border-sky-400/60 hover:text-sky-200 cursor-pointer"
                 >
-                  <FlipHorizontal2 className="h-3.5 w-3.5 rotate-90" /> Miroir Z
+                  <FlipHorizontal2 className="h-3 w-3 rotate-90" /> Z
                 </button>
                 <button
                   type="button"
-                  onClick={handleGroundAll}
+                  onClick={() => handleGroundIds(assetParts.map((p) => p.id))}
                   title="Poser tout le modèle au sol"
-                  className="inline-flex items-center gap-1 rounded-md border border-white/12 bg-white/[0.05] px-2 py-1.5 text-[10px] font-semibold text-white/80 hover:border-emerald-400/60 hover:text-emerald-200 cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-md border border-white/12 bg-white/[0.05] px-2 py-1 text-[10px] font-semibold text-white/80 hover:border-emerald-400/60 hover:text-emerald-200 cursor-pointer"
                 >
-                  <ArrowDownToLine className="h-3.5 w-3.5" /> Sol
+                  <ArrowDownToLine className="h-3 w-3" /> Sol
                 </button>
               </div>
             )}
 
-            {/* Undo / Redo & JSON */}
+            {/* Undo / Redo / JSON */}
             <div className="ml-auto flex items-center gap-1">
               <button
                 type="button"
                 onClick={handleUndo}
                 disabled={undoStack.length === 0}
                 title="Annuler (Ctrl+Z)"
-                className="flex h-7 w-7 items-center justify-center rounded-md border border-white/12 bg-white/[0.05] text-white/80 hover:bg-white/[0.12] disabled:opacity-30 cursor-pointer"
+                className="flex h-6 w-6 items-center justify-center rounded border border-white/12 bg-white/[0.05] text-white/80 hover:bg-white/[0.12] disabled:opacity-30 cursor-pointer"
               >
                 <Undo2 className="h-3.5 w-3.5" />
               </button>
@@ -1190,38 +1383,37 @@ export function CreationStudio({
                 onClick={handleRedo}
                 disabled={redoStack.length === 0}
                 title="Rétablir (Ctrl+Y)"
-                className="flex h-7 w-7 items-center justify-center rounded-md border border-white/12 bg-white/[0.05] text-white/80 hover:bg-white/[0.12] disabled:opacity-30 cursor-pointer"
+                className="flex h-6 w-6 items-center justify-center rounded border border-white/12 bg-white/[0.05] text-white/80 hover:bg-white/[0.12] disabled:opacity-30 cursor-pointer"
               >
                 <Redo2 className="h-3.5 w-3.5" />
               </button>
               <button
                 type="button"
                 onClick={handleExportCurrentJson}
-                title="Exporter ce modèle en JSON"
-                className="inline-flex h-7 items-center gap-1 rounded-md border border-white/12 bg-white/[0.05] px-2 text-[10px] font-semibold text-white/80 hover:bg-white/[0.12] cursor-pointer"
+                title="Exporter en JSON"
+                className="inline-flex h-6 items-center gap-1 rounded border border-white/12 bg-white/[0.05] px-2 text-[10px] font-semibold text-white/80 hover:bg-white/[0.12] cursor-pointer"
               >
-                <Download className="h-3 w-3" /> <span className="hidden md:inline">JSON</span>
+                <Download className="h-3 w-3" /> JSON
               </button>
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                title="Importer un modèle JSON"
-                className="inline-flex h-7 items-center gap-1 rounded-md border border-white/12 bg-white/[0.05] px-2 text-[10px] font-semibold text-white/80 hover:bg-white/[0.12] cursor-pointer"
+                title="Importer un JSON"
+                className="inline-flex h-6 items-center gap-1 rounded border border-white/12 bg-white/[0.05] px-2 text-[10px] font-semibold text-white/80 hover:bg-white/[0.12] cursor-pointer"
               >
-                <Upload className="h-3 w-3" /> <span className="hidden md:inline">Importer</span>
+                <Upload className="h-3 w-3" /> Importer
               </button>
             </div>
           </div>
 
-          {/* 3-Column Blender Layout: Outliner | 3D Viewport | Inspector */}
-          <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
-            {/* LEFT: Outliner + Wheel/Shape Adders + Blueprints */}
-            <div className="flex max-h-[580px] flex-col gap-3 overflow-y-auto studio-scroll rounded-xl border border-white/15 bg-[#101622] p-3 lg:col-span-3 text-xs">
-              {/* Wheel generator quick panel */}
+          {/* LOCKED 3-COLUMN WORKBENCH: LEFT OUTLINER | CENTER 3D VIEWPORT | RIGHT INSPECTOR */}
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-[245px_minmax(0,1fr)_265px] xl:grid-cols-[275px_minmax(0,1fr)_295px]">
+            {/* LEFT DOCKED PANEL: Add / Outliner / Groups / Blueprints */}
+            <div className="flex max-h-[calc(100vh-215px)] min-h-[480px] flex-col gap-2.5 overflow-y-auto studio-scroll rounded-xl border border-white/15 bg-[#101622] p-2.5 text-xs">
               {kind === 'object' && (
                 <div>
-                  <div className="mb-1.5 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-amber-300/90">
-                    <CircleDot className="h-3 w-3" /> Ajouter une roue complète
+                  <div className="mb-1 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-amber-300/90">
+                    <CircleDot className="h-3 w-3" /> Roue complète (groupée)
                   </div>
                   <div className="grid grid-cols-2 gap-1">
                     {WHEEL_PRESETS.map((wp) => (
@@ -1230,7 +1422,7 @@ export function CreationStudio({
                         type="button"
                         onClick={() => handleAddWheelPreset(wp.id)}
                         title={wp.desc}
-                        className="flex flex-col items-start rounded-md border border-white/12 bg-black/30 px-2 py-1.5 text-left hover:border-amber-400/70 hover:bg-amber-500/10 cursor-pointer"
+                        className="flex flex-col items-start rounded border border-white/12 bg-black/30 px-2 py-1 text-left hover:border-amber-400/70 hover:bg-amber-500/10 cursor-pointer"
                       >
                         <span className="text-[10px] font-semibold text-white">{wp.label}</span>
                         <span className="font-mono text-[9px] text-white/45">{wp.spokes} rayons</span>
@@ -1240,9 +1432,8 @@ export function CreationStudio({
                 </div>
               )}
 
-              {/* Quick primitive add buttons */}
-              <div className={kind === 'object' ? 'border-t border-white/10 pt-2.5' : ''}>
-                <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-white/60">
+              <div className={kind === 'object' ? 'border-t border-white/10 pt-2' : ''}>
+                <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-white/60">
                   Ajouter une pièce
                 </div>
                 <div className="flex flex-wrap gap-1">
@@ -1266,7 +1457,7 @@ export function CreationStudio({
                       key={item.id}
                       type="button"
                       onClick={() => handleAddPart(item.id)}
-                      className="inline-flex items-center gap-0.5 rounded border border-white/12 bg-white/[0.05] px-1.5 py-1 text-[10px] font-medium text-white/80 hover:border-amber-400/60 hover:bg-amber-500/15 hover:text-amber-100 cursor-pointer"
+                      className="inline-flex items-center gap-0.5 rounded border border-white/12 bg-white/[0.05] px-1.5 py-0.5 text-[10px] font-medium text-white/80 hover:border-amber-400/60 hover:bg-amber-500/15 hover:text-amber-100 cursor-pointer"
                     >
                       <Plus className="h-2.5 w-2.5" />
                       {item.label}
@@ -1275,83 +1466,208 @@ export function CreationStudio({
                 </div>
               </div>
 
-              {/* Outliner tree grouped by collection */}
-              <div className="flex-1 border-t border-white/10 pt-2.5">
-                <div className="mb-1.5 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-white/60">
-                  <span>Outliner ({assetParts.length})</span>
+              {/* OUTLINER WITH REAL GROUPS & MULTI-SELECTION */}
+              <div className="flex-1 border-t border-white/10 pt-2">
+                <div className="mb-1.5 flex items-center justify-between gap-1">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-white/60">
+                    Outliner ({assetParts.length})
+                  </span>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedPartIds(assetParts.map((p) => p.id))}
+                      className="rounded px-1 text-[9px] text-white/55 hover:bg-white/10 hover:text-white cursor-pointer"
+                    >
+                      Tout
+                    </button>
+                    {selectedPartIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedPartIds([])}
+                        className="rounded px-1 text-[9px] text-white/55 hover:bg-white/10 hover:text-white cursor-pointer"
+                      >
+                        Aucun
+                      </button>
+                    )}
+                  </div>
                 </div>
-                <div className="space-y-2 max-h-[210px] overflow-y-auto studio-scroll pr-0.5">
-                  {groupedParts.map(([groupName, items]) => (
-                    <div key={groupName} className="space-y-1">
-                      <div className="px-1 text-[9px] font-semibold uppercase tracking-wider text-white/40">
-                        {groupName}
-                      </div>
-                      {items.map((part) => {
-                        const active = selectedPart?.id === part.id;
-                        const hidden = part.visible === false;
-                        return (
-                          <div
-                            key={part.id}
-                            className={`flex items-center gap-1 rounded-md border px-1.5 py-1 ${
-                              active
-                                ? 'border-amber-400/80 bg-amber-500/15'
-                                : 'border-white/10 bg-black/25 hover:bg-white/[0.05]'
-                            } ${hidden ? 'opacity-50' : ''}`}
+
+                <div className="space-y-2 max-h-[260px] overflow-y-auto studio-scroll pr-0.5">
+                  {groupedParts.map(([groupName, items]) => {
+                    const isRealGroup = groupName !== 'Sans groupe';
+                    const isCollapsed = Boolean(collapsedGroups[groupName]);
+                    const allSelected = items.every((p) => selectedPartIds.includes(p.id));
+                    const anyHidden = items.every((p) => p.visible === false);
+                    const allLocked = items.every((p) => p.locked);
+                    return (
+                      <div key={groupName} className="rounded-lg border border-white/10 bg-black/20 p-1">
+                        {/* Group Header Row */}
+                        <div
+                          className={`flex items-center gap-1 rounded px-1 py-1 ${
+                            allSelected ? 'bg-amber-500/20' : 'hover:bg-white/[0.05]'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setCollapsedGroups((prev) => ({
+                                ...prev,
+                                [groupName]: !prev[groupName],
+                              }))
+                            }
+                            className="p-0.5 text-white/50 hover:text-white cursor-pointer"
+                            title={isCollapsed ? 'Déplier' : 'Replier'}
                           >
-                            <button
-                              type="button"
-                              onClick={() => setSelectedPartId(part.id)}
-                              className="flex min-w-0 flex-1 items-center gap-1.5 text-left cursor-pointer"
-                            >
-                              <span
-                                className="h-2.5 w-2.5 shrink-0 rounded-[2px] border border-white/30"
-                                style={{ backgroundColor: part.color }}
-                              />
-                              <span className="truncate text-[10px] font-medium text-white">
-                                {part.label}
-                              </span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => updatePart(part.id, { visible: hidden }, true)}
-                              title={hidden ? 'Afficher' : 'Masquer'}
-                              className="p-0.5 text-white/45 hover:text-white cursor-pointer"
-                            >
-                              {hidden ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => updatePart(part.id, { locked: !part.locked }, false)}
-                              title={part.locked ? 'Déverrouiller' : 'Verrouiller'}
-                              className={`p-0.5 cursor-pointer ${
-                                part.locked ? 'text-amber-400' : 'text-white/40 hover:text-white'
+                            {isCollapsed ? (
+                              <ChevronRight className="h-3 w-3" />
+                            ) : (
+                              <ChevronDown className="h-3 w-3" />
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) =>
+                              handleSelectGroup(groupName, items, e.ctrlKey || e.metaKey || e.shiftKey)
+                            }
+                            className="flex min-w-0 flex-1 items-center gap-1 text-left cursor-pointer"
+                            title="Cliquer pour sélectionner tout le groupe"
+                          >
+                            <span
+                              className={`truncate text-[10px] font-bold ${
+                                isRealGroup ? 'text-sky-200' : 'text-white/55'
                               }`}
                             >
-                              {part.locked ? <Lock className="h-3 w-3" /> : <Unlock className="h-3 w-3" />}
-                            </button>
+                              {groupName}
+                            </span>
+                            <span className="font-mono text-[9px] text-white/40">
+                              ({items.length})
+                            </span>
+                          </button>
+                          {isRealGroup && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => handleDuplicateSelection(items)}
+                                title="Dupliquer tout le groupe"
+                                className="p-0.5 text-white/40 hover:text-white cursor-pointer"
+                              >
+                                <Copy className="h-2.5 w-2.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleMirrorSelection('x', items)}
+                                title="Miroir X de tout le groupe"
+                                className="p-0.5 text-white/40 hover:text-sky-300 cursor-pointer"
+                              >
+                                <FlipHorizontal2 className="h-2.5 w-2.5" />
+                              </button>
+                            </>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const ids = new Set(items.map((x) => x.id));
+                              commitParts((prev) =>
+                                prev.map((p) => (ids.has(p.id) ? { ...p, visible: anyHidden } : p))
+                              );
+                            }}
+                            title={anyHidden ? 'Afficher le groupe' : 'Masquer le groupe'}
+                            className="p-0.5 text-white/40 hover:text-white cursor-pointer"
+                          >
+                            {anyHidden ? <EyeOff className="h-2.5 w-2.5" /> : <Eye className="h-2.5 w-2.5" />}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const ids = new Set(items.map((x) => x.id));
+                              setAssetParts((prev) =>
+                                prev.map((p) => (ids.has(p.id) ? { ...p, locked: !allLocked } : p))
+                              );
+                            }}
+                            title={allLocked ? 'Déverrouiller' : 'Verrouiller'}
+                            className={`p-0.5 cursor-pointer ${
+                              allLocked ? 'text-amber-400' : 'text-white/40 hover:text-white'
+                            }`}
+                          >
+                            {allLocked ? <Lock className="h-2.5 w-2.5" /> : <Unlock className="h-2.5 w-2.5" />}
+                          </button>
+                        </div>
+
+                        {/* Parts inside Group */}
+                        {!isCollapsed && (
+                          <div className="mt-0.5 space-y-0.5 pl-2">
+                            {items.map((part) => {
+                              const active = selectedPartIds.includes(part.id);
+                              const hidden = part.visible === false;
+                              return (
+                                <div
+                                  key={part.id}
+                                  className={`flex items-center gap-1 rounded border px-1 py-0.5 ${
+                                    active
+                                      ? 'border-amber-400/75 bg-amber-500/15'
+                                      : 'border-transparent hover:bg-white/[0.05]'
+                                  } ${hidden ? 'opacity-45' : ''}`}
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSelectPart(part.id, true)}
+                                    title="Ajouter / retirer de la sélection"
+                                    className="text-white/55 hover:text-amber-300 cursor-pointer"
+                                  >
+                                    {active ? (
+                                      <CheckSquare className="h-3 w-3 text-amber-400" />
+                                    ) : (
+                                      <Square className="h-3 w-3" />
+                                    )}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={(e) =>
+                                      handleSelectPart(part.id, e.ctrlKey || e.metaKey || e.shiftKey)
+                                    }
+                                    className="flex min-w-0 flex-1 items-center gap-1.5 text-left cursor-pointer"
+                                  >
+                                    <span
+                                      className="h-2.5 w-2.5 shrink-0 rounded-[2px] border border-white/30"
+                                      style={{ backgroundColor: part.color }}
+                                    />
+                                    <span className="truncate text-[10px] font-medium text-white">
+                                      {part.label}
+                                    </span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => updatePart(part.id, { visible: hidden }, true)}
+                                    className="p-0.5 text-white/40 hover:text-white cursor-pointer"
+                                  >
+                                    {hidden ? <EyeOff className="h-2.5 w-2.5" /> : <Eye className="h-2.5 w-2.5" />}
+                                  </button>
+                                </div>
+                              );
+                            })}
                           </div>
-                        );
-                      })}
-                    </div>
-                  ))}
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
 
               {/* Starter Blueprints */}
-              <div className="border-t border-white/10 pt-2.5">
-                <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-white/60">
+              <div className="border-t border-white/10 pt-2">
+                <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-white/60">
                   Gabarits de départ
                 </div>
-                <div className="grid grid-cols-1 gap-1 max-h-[145px] overflow-y-auto studio-scroll pr-0.5">
+                <div className="grid grid-cols-1 gap-1 max-h-[135px] overflow-y-auto studio-scroll pr-0.5">
                   {filteredBlueprints.map((bp) => (
                     <button
                       key={bp.id}
                       type="button"
                       onClick={() => handleApplyBlueprint(bp.id)}
-                      className="flex items-center gap-2 rounded-md border border-white/10 bg-black/25 px-2 py-1.5 text-left hover:border-amber-400/60 hover:bg-amber-500/10 cursor-pointer"
+                      className="flex items-center gap-2 rounded border border-white/10 bg-black/25 px-2 py-1 text-left hover:border-amber-400/60 hover:bg-amber-500/10 cursor-pointer"
                     >
                       <span
-                        className="h-3 w-3 shrink-0 rounded-sm border border-white/25"
+                        className="h-2.5 w-2.5 shrink-0 rounded-sm border border-white/25"
                         style={{ backgroundColor: bp.primaryColor }}
                       />
                       <span className="min-w-0 flex-1 truncate text-[10px] font-semibold text-white">
@@ -1364,24 +1680,24 @@ export function CreationStudio({
               </div>
             </div>
 
-            {/* CENTER: Interactive Blender-like 3D Viewport + Save Bar */}
-            <div className="flex flex-col gap-2.5 lg:col-span-6">
-              <div className="h-[420px] lg:h-[520px]">
+            {/* CENTER PANEL: MASSIVE 3D VIEWPORT */}
+            <div className="flex flex-col gap-2">
+              <div className="h-[460px] md:h-[calc(100vh-265px)] min-h-[430px]">
                 <CreationPreview3D
                   ref={previewRef}
                   mode="asset"
                   assetParts={assetParts}
-                  selectedPartId={selectedPart?.id ?? null}
+                  selectedPartIds={selectedPartIds}
                   gizmoMode={gizmoMode}
                   gizmoSpace={gizmoSpace}
                   snapStep={snapStep}
                   showGrid={showGrid}
-                  onSelectPart={(id) => setSelectedPartId(id)}
-                  onPartTransformChange={handleViewportTransform}
+                  onSelectPart={handleSelectPart}
+                  onPartsTransformChange={handleViewportTransform}
                 />
               </div>
 
-              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-white/15 bg-[#101622] p-2.5">
+              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-white/15 bg-[#101622] p-2">
                 <input
                   type="text"
                   value={assetName}
@@ -1408,9 +1724,166 @@ export function CreationStudio({
               </div>
             </div>
 
-            {/* RIGHT: Precision Inspector */}
-            <div className="max-h-[580px] overflow-y-auto studio-scroll rounded-xl border border-white/15 bg-[#101622] p-3 lg:col-span-3 space-y-3 text-xs">
-              {selectedPart ? (
+            {/* RIGHT DOCKED PANEL: Inspector (Single Part OR Multi-Selection / Group) */}
+            <div className="max-h-[calc(100vh-215px)] min-h-[480px] overflow-y-auto studio-scroll rounded-xl border border-white/15 bg-[#101622] p-2.5 space-y-2.5 text-xs">
+              {isMultiSelected ? (
+                /* GROUP / MULTI-SELECTION INSPECTOR */
+                <>
+                  <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-sky-300">
+                      Sélection ({selectedParts.length} pièces)
+                    </span>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => handleDuplicateSelection()}
+                        title="Dupliquer la sélection"
+                        className="rounded border border-white/12 p-1 text-white/70 hover:bg-white/10 cursor-pointer"
+                      >
+                        <Copy className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleGroundIds(selectedPartIds)}
+                        title="Poser la sélection au sol"
+                        className="rounded border border-white/12 p-1 text-white/70 hover:bg-emerald-500/20 hover:text-emerald-200 cursor-pointer"
+                      >
+                        <ArrowDownToLine className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteIds(selectedPartIds)}
+                        title="Supprimer la sélection"
+                        className="rounded border border-white/12 p-1 text-white/70 hover:bg-rose-500/20 hover:text-rose-300 cursor-pointer"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Group / Rename / Ungroup Box */}
+                  <div className="rounded-lg border border-sky-400/30 bg-sky-500/10 p-2 space-y-2">
+                    <label className="block">
+                      <span className="mb-1 block text-[10px] font-semibold text-sky-200">
+                        Nom du groupe
+                      </span>
+                      <input
+                        type="text"
+                        value={groupNameDraft}
+                        onChange={(e) => setGroupNameDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            if (sharedGroupName) handleRenameGroup(sharedGroupName, groupNameDraft);
+                            else handleGroupSelected(groupNameDraft);
+                          }
+                        }}
+                        placeholder="Ex: Roue AV G, Châssis..."
+                        className="w-full rounded border border-white/15 bg-black/40 px-2 py-1 text-xs text-white"
+                      />
+                    </label>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          sharedGroupName && groupNameDraft.trim() && groupNameDraft.trim() !== sharedGroupName
+                            ? handleRenameGroup(sharedGroupName, groupNameDraft)
+                            : handleGroupSelected(groupNameDraft)
+                        }
+                        className="inline-flex items-center justify-center gap-1 rounded bg-sky-500 px-2 py-1 text-[10px] font-bold text-[#0b101b] hover:bg-sky-400 cursor-pointer"
+                      >
+                        <FolderPlus className="h-3 w-3" />
+                        {sharedGroupName ? 'Appliquer' : 'Grouper'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleUngroupSelected}
+                        className="inline-flex items-center justify-center gap-1 rounded border border-white/20 bg-white/[0.06] px-2 py-1 text-[10px] font-semibold text-white/85 hover:bg-white/[0.12] cursor-pointer"
+                      >
+                        <Ungroup className="h-3 w-3" /> Dégrouper
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Nudge whole group together */}
+                  <div className="border-t border-white/10 pt-2 space-y-1.5">
+                    <div className="text-[10px] font-semibold uppercase tracking-wider text-white/55">
+                      Déplacer ensemble
+                    </div>
+                    {(
+                      [
+                        { axis: 'x', label: 'X', color: 'text-rose-400' },
+                        { axis: 'y', label: 'Y', color: 'text-emerald-400' },
+                        { axis: 'z', label: 'Z', color: 'text-sky-400' },
+                      ] as const
+                    ).map((a) => (
+                      <div key={a.axis} className="flex items-center justify-between gap-1">
+                        <span className={`w-4 font-mono text-[10px] font-bold ${a.color}`}>{a.label}</span>
+                        {[-0.5, -0.1, 0.1, 0.5].map((step) => (
+                          <button
+                            key={step}
+                            type="button"
+                            onClick={() => handleNudgeSelection(a.axis, step)}
+                            className="flex-1 rounded border border-white/12 bg-white/[0.05] py-1 font-mono text-[9px] text-white/80 hover:border-amber-400/60 hover:bg-amber-500/15 cursor-pointer"
+                          >
+                            {step > 0 ? `+${step}` : step}
+                          </button>
+                        ))}
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Mirror whole group */}
+                  <div className="grid grid-cols-2 gap-1.5 border-t border-white/10 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => handleMirrorSelection('x')}
+                      className="inline-flex items-center justify-center gap-1 rounded border border-white/15 bg-white/[0.05] py-1.5 text-[10px] font-semibold text-white/85 hover:border-sky-400/60 cursor-pointer"
+                    >
+                      <FlipHorizontal2 className="h-3 w-3" /> Miroir X
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleMirrorSelection('z')}
+                      className="inline-flex items-center justify-center gap-1 rounded border border-white/15 bg-white/[0.05] py-1.5 text-[10px] font-semibold text-white/85 hover:border-sky-400/60 cursor-pointer"
+                    >
+                      <FlipHorizontal2 className="h-3 w-3 rotate-90" /> Miroir Z
+                    </button>
+                  </div>
+
+                  {/* Batch Material & Color */}
+                  <div className="border-t border-white/10 pt-2">
+                    <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-white/55">
+                      Matière PBR (tout le groupe)
+                    </div>
+                    <div className="grid grid-cols-2 gap-1">
+                      {CUSTOM_PART_MATERIALS.map((mat) => (
+                        <button
+                          key={mat.id}
+                          type="button"
+                          onClick={() => updateSelectedParts({ material: mat.id }, true)}
+                          className="flex items-center gap-1.5 rounded border border-white/10 bg-white/[0.04] px-1.5 py-1 text-[10px] text-white/75 hover:border-amber-400/60 hover:text-white cursor-pointer"
+                        >
+                          <span
+                            className="h-2.5 w-2.5 shrink-0 rounded-full border border-white/25"
+                            style={{ backgroundColor: mat.swatch }}
+                          />
+                          <span className="truncate">{mat.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="border-t border-white/10 pt-2">
+                    <ColorField
+                      label="Couleur (tout le groupe)"
+                      value={selectedParts[0].color}
+                      palette={CUSTOM_ASSET_COLORS}
+                      onChange={(c) => updateSelectedParts({ color: c }, true)}
+                    />
+                  </div>
+                </>
+              ) : selectedPart ? (
+                /* SINGLE PART INSPECTOR */
                 <>
                   <div className="flex items-center justify-between border-b border-white/10 pb-2">
                     <span className="text-[10px] font-bold uppercase tracking-wider text-amber-300">
@@ -1419,7 +1892,7 @@ export function CreationStudio({
                     <div className="flex items-center gap-1">
                       <button
                         type="button"
-                        onClick={() => handleDuplicatePart(selectedPart)}
+                        onClick={() => handleDuplicateSelection([selectedPart])}
                         title="Dupliquer (Shift+D)"
                         className="rounded border border-white/12 p-1 text-white/70 hover:bg-white/10 hover:text-white cursor-pointer"
                       >
@@ -1427,7 +1900,7 @@ export function CreationStudio({
                       </button>
                       <button
                         type="button"
-                        onClick={() => handleGroundPart(selectedPart)}
+                        onClick={() => handleGroundIds([selectedPart.id])}
                         title="Poser cette pièce au sol"
                         className="rounded border border-white/12 p-1 text-white/70 hover:bg-emerald-500/20 hover:text-emerald-200 cursor-pointer"
                       >
@@ -1435,7 +1908,7 @@ export function CreationStudio({
                       </button>
                       <button
                         type="button"
-                        onClick={() => handleDeletePart(selectedPart.id)}
+                        onClick={() => handleDeleteIds([selectedPart.id])}
                         disabled={assetParts.length <= 1 || selectedPart.locked}
                         title="Supprimer (Suppr)"
                         className="rounded border border-white/12 p-1 text-white/70 hover:bg-rose-500/20 hover:text-rose-300 disabled:opacity-30 cursor-pointer"
@@ -1461,7 +1934,9 @@ export function CreationStudio({
                         <input
                           type="text"
                           value={selectedPart.group ?? ''}
-                          onChange={(e) => updatePart(selectedPart.id, { group: e.target.value })}
+                          onChange={(e) =>
+                            updatePart(selectedPart.id, { group: e.target.value || undefined })
+                          }
                           placeholder="Roue AG..."
                           className="w-full rounded-md border border-white/15 bg-black/35 px-2 py-1 text-[11px] text-white placeholder:text-white/30"
                         />
@@ -1495,7 +1970,6 @@ export function CreationStudio({
                     </div>
                   </div>
 
-                  {/* Special procedural slider for tires (treads) and rims (spokes) */}
                   {(selectedPart.shape === 'tire' || selectedPart.shape === 'rim') && (
                     <label className="block rounded-lg border border-amber-500/30 bg-amber-500/10 p-2">
                       <div className="mb-1 flex justify-between text-[10px] text-amber-200">
@@ -1519,7 +1993,7 @@ export function CreationStudio({
                   )}
 
                   {/* Position X / Y / Z */}
-                  <div className="border-t border-white/10 pt-2.5 space-y-1.5">
+                  <div className="border-t border-white/10 pt-2 space-y-1.5">
                     <div className="text-[10px] font-semibold uppercase tracking-wider text-white/55">
                       Position (m)
                     </div>
@@ -1553,7 +2027,7 @@ export function CreationStudio({
                   </div>
 
                   {/* Rotation X / Y / Z */}
-                  <div className="border-t border-white/10 pt-2.5 space-y-1.5">
+                  <div className="border-t border-white/10 pt-2 space-y-1.5">
                     <div className="text-[10px] font-semibold uppercase tracking-wider text-white/55">
                       Rotation (°)
                     </div>
@@ -1589,7 +2063,7 @@ export function CreationStudio({
                   </div>
 
                   {/* Dimensions L / H / P */}
-                  <div className="border-t border-white/10 pt-2.5 space-y-1.5">
+                  <div className="border-t border-white/10 pt-2 space-y-1.5">
                     <div className="text-[10px] font-semibold uppercase tracking-wider text-white/55">
                       Dimensions (m)
                     </div>
@@ -1623,7 +2097,7 @@ export function CreationStudio({
                   </div>
 
                   {/* PBR Materials */}
-                  <div className="border-t border-white/10 pt-2.5">
+                  <div className="border-t border-white/10 pt-2">
                     <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-white/55">
                       Matière PBR
                     </div>
@@ -1633,11 +2107,7 @@ export function CreationStudio({
                           key={mat.id}
                           type="button"
                           onClick={() =>
-                            updatePart(
-                              selectedPart.id,
-                              { material: mat.id as CustomAssetMaterial },
-                              true
-                            )
+                            updatePart(selectedPart.id, { material: mat.id as CustomAssetMaterial }, true)
                           }
                           className={`flex items-center gap-1.5 rounded border px-1.5 py-1 text-[10px] cursor-pointer ${
                             selectedPart.material === mat.id
@@ -1655,7 +2125,7 @@ export function CreationStudio({
                     </div>
                   </div>
 
-                  <div className="border-t border-white/10 pt-2.5">
+                  <div className="border-t border-white/10 pt-2">
                     <ColorField
                       label="Couleur"
                       value={selectedPart.color}
@@ -1665,8 +2135,11 @@ export function CreationStudio({
                   </div>
                 </>
               ) : (
-                <div className="flex h-40 items-center justify-center text-center text-[11px] text-white/50">
-                  Cliquez sur une pièce dans la vue 3D ou l’Outliner pour l’ajuster.
+                <div className="flex h-44 flex-col items-center justify-center gap-2 text-center text-[11px] text-white/55">
+                  <p>Cliquez sur une pièce dans la vue 3D ou l’Outliner.</p>
+                  <p className="text-[10px] text-white/40">
+                    Astuce : Ctrl+clic sur plusieurs pièces (ou clic sur un groupe) pour les déplacer et grouper ensemble.
+                  </p>
                 </div>
               )}
             </div>
@@ -1674,29 +2147,29 @@ export function CreationStudio({
         </div>
       )}
 
-      {/* Saved Items Library with Auto 3D Thumbnails & Category Filters */}
-      <section className="space-y-3 border-t border-white/15 pt-4">
+      {/* Saved Library Row */}
+      <section className="space-y-2.5 border-t border-white/15 pt-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="font-[var(--font-display)] text-base font-bold text-white">
+          <h2 className="font-[var(--font-display)] text-sm font-bold text-white">
             {kind === 'character'
               ? `Personnages enregistrés (${savedCharacters.length})`
               : `Bibliothèque 3D (${visibleAssets.length})`}
           </h2>
-          {kind !== 'character' ? (
+          {kind !== 'character' && (
             <div className="flex flex-wrap items-center gap-1">
               {(
                 [
                   { id: 'all', label: 'Tout' },
                   { id: 'vehicle_wheel', label: 'Véhicules & Roues' },
                   { id: 'building', label: 'Bâtiments' },
-                  { id: 'other', label: 'Objets & Décors' },
+                  { id: 'other', label: 'Objets' },
                 ] as const
               ).map((f) => (
                 <button
                   key={f.id}
                   type="button"
                   onClick={() => setLibraryFilter(f.id)}
-                  className={`rounded-md border px-2 py-1 text-[10px] font-semibold cursor-pointer ${
+                  className={`rounded-md border px-2 py-0.5 text-[10px] font-semibold cursor-pointer ${
                     libraryFilter === f.id
                       ? 'border-amber-400/70 bg-amber-500/20 text-amber-200'
                       : 'border-white/12 bg-white/[0.04] text-white/65 hover:text-white'
@@ -1706,39 +2179,29 @@ export function CreationStudio({
                 </button>
               ))}
             </div>
-          ) : (
-            <span className="text-[11px] text-white/55">
-              Disponibles directement dans l’éditeur 3D
-            </span>
           )}
         </div>
 
         {kind === 'character' ? (
           savedCharacters.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-white/20 bg-[#101622] p-6 text-center text-xs text-white/60">
+            <div className="rounded-xl border border-dashed border-white/20 bg-[#101622] p-5 text-center text-xs text-white/60">
               Personnalisez votre personnage ci-dessus puis cliquez sur « Enregistrer ».
             </div>
           ) : (
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">
               {savedCharacters.map((rec) => (
                 <div
                   key={rec.id}
-                  className="flex flex-col rounded-xl border border-white/15 bg-[#101622] p-3"
+                  className="flex flex-col rounded-xl border border-white/15 bg-[#101622] p-2.5"
                 >
-                  <div className="mb-2 flex h-16 items-center justify-center rounded-lg bg-[#080d17]">
+                  <div className="mb-2 flex h-14 items-center justify-center rounded-lg bg-[#080d17]">
                     <div className="flex flex-col items-center">
-                      <div className="h-5 w-5 rounded-[3px]" style={{ backgroundColor: rec.config.skinColor }} />
-                      <div className="h-6 w-7 rounded-[3px]" style={{ backgroundColor: rec.config.shirtColor }} />
+                      <div className="h-4 w-4 rounded-[3px]" style={{ backgroundColor: rec.config.skinColor }} />
+                      <div className="h-5 w-6 rounded-[3px]" style={{ backgroundColor: rec.config.shirtColor }} />
                     </div>
                   </div>
                   <div className="truncate text-xs font-semibold text-white">{rec.name}</div>
-                  <div className="mb-2 text-[10px] text-white/45">
-                    {rec.config.shirtPattern}
-                    {rec.config.bottomStyle && rec.config.bottomStyle !== 'pants'
-                      ? ` · ${rec.config.bottomStyle}`
-                      : ''}
-                  </div>
-                  <div className="mt-auto flex items-center gap-1">
+                  <div className="mt-2 flex items-center gap-1">
                     <button
                       type="button"
                       onClick={() => handleLoadChar(rec)}
@@ -1760,33 +2223,27 @@ export function CreationStudio({
             </div>
           )
         ) : visibleAssets.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-white/20 bg-[#101622] p-6 text-center text-xs text-white/60">
-            Assemblez vos pièces 3D ou roues ci-dessus puis cliquez sur « Enregistrer » pour réutiliser ce modèle dans vos scènes.
+          <div className="rounded-xl border border-dashed border-white/20 bg-[#101622] p-5 text-center text-xs text-white/60">
+            Assemblez vos pièces 3D ou roues ci-dessus puis cliquez sur « Enregistrer ».
           </div>
         ) : (
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">
             {visibleAssets.map((rec) => (
               <div
                 key={rec.id}
-                className="flex flex-col rounded-xl border border-white/15 bg-[#101622] p-2.5"
+                className="flex flex-col rounded-xl border border-white/15 bg-[#101622] p-2"
               >
-                <div className="mb-2 flex h-24 items-center justify-center overflow-hidden rounded-lg bg-[#080d17]">
+                <div className="mb-1.5 flex h-20 items-center justify-center overflow-hidden rounded-lg bg-[#080d17]">
                   {rec.thumbnailDataUrl ? (
-                    <img
-                      src={rec.thumbnailDataUrl}
-                      alt={rec.name}
-                      className="h-full w-full object-cover"
-                    />
+                    <img src={rec.thumbnailDataUrl} alt={rec.name} className="h-full w-full object-cover" />
                   ) : rec.category === 'house' ? (
-                    <Home className="h-8 w-8" style={{ color: rec.primaryColor }} />
+                    <Home className="h-7 w-7" style={{ color: rec.primaryColor }} />
                   ) : (
-                    <Box className="h-8 w-8" style={{ color: rec.primaryColor }} />
+                    <Box className="h-7 w-7" style={{ color: rec.primaryColor }} />
                   )}
                 </div>
                 <div className="truncate text-xs font-semibold text-white">{rec.name}</div>
-                <div className="mb-2 font-mono text-[10px] text-white/45">
-                  {rec.parts.length} pièces
-                </div>
+                <div className="mb-1.5 font-mono text-[10px] text-white/45">{rec.parts.length} pièces</div>
                 <div className="mt-auto flex items-center gap-1">
                   <button
                     type="button"

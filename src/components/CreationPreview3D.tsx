@@ -12,6 +12,11 @@ export type GizmoMode = 'translate' | 'rotate' | 'scale';
 export type GizmoSpace = 'local' | 'world';
 export type CameraViewPreset = 'persp' | 'front' | 'side' | 'top';
 
+export interface PartTransformUpdate {
+  id: string;
+  patch: Partial<CustomAssetPart>;
+}
+
 export interface CreationPreview3DHandle {
   captureThumbnail: () => string | undefined;
   focusView: (preset: CameraViewPreset) => void;
@@ -21,13 +26,13 @@ interface CreationPreview3DProps {
   mode: 'character' | 'asset';
   characterConfig?: CharacterConfig;
   assetParts?: CustomAssetPart[];
-  selectedPartId?: string | null;
+  selectedPartIds?: string[];
   gizmoMode?: GizmoMode;
   gizmoSpace?: GizmoSpace;
   snapStep?: number;
   showGrid?: boolean;
-  onSelectPart?: (id: string | null) => void;
-  onPartTransformChange?: (id: string, patch: Partial<CustomAssetPart>, commit: boolean) => void;
+  onSelectPart?: (id: string | null, additive: boolean) => void;
+  onPartsTransformChange?: (updates: PartTransformUpdate[], commit: boolean) => void;
 }
 
 function buildGeometrySignature(parts: CustomAssetPart[] | undefined): string {
@@ -62,19 +67,29 @@ function getCameraGoal(
   }
 }
 
+interface MultiDragEntry {
+  id: string;
+  node: THREE.Group;
+  origPos: THREE.Vector3;
+  origQuat: THREE.Quaternion;
+  origW: number;
+  origH: number;
+  origD: number;
+}
+
 export const CreationPreview3D = forwardRef<CreationPreview3DHandle, CreationPreview3DProps>(
   function CreationPreview3D(
     {
       mode,
       characterConfig,
       assetParts,
-      selectedPartId = null,
+      selectedPartIds = [],
       gizmoMode = 'translate',
       gizmoSpace = 'world',
       snapStep = 0.1,
       showGrid = true,
       onSelectPart,
-      onPartTransformChange,
+      onPartsTransformChange,
     },
     ref
   ) {
@@ -82,31 +97,31 @@ export const CreationPreview3D = forwardRef<CreationPreview3DHandle, CreationPre
     const [autoRotate, setAutoRotate] = useState(mode === 'character');
     const [contextLost, setContextLost] = useState(false);
 
-    // Keep latest callbacks/props in refs for event listeners
     const propsRef = useRef({
       mode,
       assetParts,
-      selectedPartId,
+      selectedPartIds,
       gizmoMode,
       gizmoSpace,
       snapStep,
       autoRotate,
       onSelectPart,
-      onPartTransformChange,
+      onPartsTransformChange,
     });
     propsRef.current = {
       mode,
       assetParts,
-      selectedPartId,
+      selectedPartIds,
       gizmoMode,
       gizmoSpace,
       snapStep,
       autoRotate,
       onSelectPart,
-      onPartTransformChange,
+      onPartsTransformChange,
     };
 
     const geoSig = mode === 'asset' ? buildGeometrySignature(assetParts) : '';
+    const selectionKey = selectedPartIds.join(',');
     const lastGeoSigRef = useRef<string>('');
     const isGizmoDraggingRef = useRef(false);
 
@@ -118,10 +133,12 @@ export const CreationPreview3D = forwardRef<CreationPreview3DHandle, CreationPre
       transform: TransformControls;
       transformHelper: THREE.Object3D;
       holder: THREE.Group;
+      multiPivot: THREE.Group;
       grid: THREE.GridHelper;
       axes: THREE.AxesHelper;
       floor: THREE.Mesh;
-      boxHelper: THREE.BoxHelper;
+      selectionBox: THREE.Box3Helper;
+      combinedBox: THREE.Box3;
       partNodes: Map<string, THREE.Group>;
       activeRig: CharacterRig | null;
       disposables: (THREE.Material | THREE.BufferGeometry | THREE.Texture)[];
@@ -129,13 +146,41 @@ export const CreationPreview3D = forwardRef<CreationPreview3DHandle, CreationPre
       targetY: number;
       baseDistance: number;
       camGoal: { pos: THREE.Vector3; target: THREE.Vector3 } | null;
-      lastScaleBaseline: { w: number; h: number; d: number; sx: number; sy: number; sz: number } | null;
+      singleScaleBaseline: { w: number; h: number; d: number; sx: number; sy: number; sz: number } | null;
+      multiDragState: {
+        pivotStartPos: THREE.Vector3;
+        pivotStartQuat: THREE.Quaternion;
+        pivotStartScale: THREE.Vector3;
+        entries: MultiDragEntry[];
+      } | null;
     } | null>(null);
 
-    // Toggle autoRotate off automatically when switching into Blender asset modeling mode
     useEffect(() => {
       setAutoRotate(mode === 'character');
     }, [mode]);
+
+    const updateSelectionOutline = (
+      c: NonNullable<typeof ctxRef.current>,
+      ids: string[]
+    ) => {
+      if (propsRef.current.mode !== 'asset' || ids.length === 0) {
+        c.selectionBox.visible = false;
+        return;
+      }
+      c.combinedBox.makeEmpty();
+      const tempBox = new THREE.Box3();
+      let found = false;
+      for (const id of ids) {
+        const node = c.partNodes.get(id);
+        if (!node || !node.visible) continue;
+        tempBox.setFromObject(node);
+        if (!tempBox.isEmpty()) {
+          c.combinedBox.union(tempBox);
+          found = true;
+        }
+      }
+      c.selectionBox.visible = found;
+    };
 
     useImperativeHandle(ref, () => ({
       focusView(preset: CameraViewPreset) {
@@ -150,13 +195,13 @@ export const CreationPreview3D = forwardRef<CreationPreview3DHandle, CreationPre
         try {
           const prevGrid = ctx.grid.visible;
           const prevAxes = ctx.axes.visible;
-          const prevBox = ctx.boxHelper.visible;
+          const prevBox = ctx.selectionBox.visible;
           const prevHelper = ctx.transformHelper.visible;
           const prevFloor = ctx.floor.visible;
 
           ctx.grid.visible = false;
           ctx.axes.visible = false;
-          ctx.boxHelper.visible = false;
+          ctx.selectionBox.visible = false;
           ctx.transformHelper.visible = false;
           ctx.floor.visible = false;
 
@@ -199,7 +244,7 @@ export const CreationPreview3D = forwardRef<CreationPreview3DHandle, CreationPre
 
           ctx.grid.visible = prevGrid;
           ctx.axes.visible = prevAxes;
-          ctx.boxHelper.visible = prevBox;
+          ctx.selectionBox.visible = prevBox;
           ctx.transformHelper.visible = prevHelper;
           ctx.floor.visible = prevFloor;
           ctx.renderer.render(ctx.scene, ctx.camera);
@@ -243,7 +288,6 @@ export const CreationPreview3D = forwardRef<CreationPreview3DHandle, CreationPre
 
       const scene = new THREE.Scene();
 
-      // Subtle PBR room reflections for chrome rims, plastic bodies, and glass
       const pmrem = new THREE.PMREMGenerator(renderer);
       const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
       scene.environment = envTex;
@@ -283,7 +327,6 @@ export const CreationPreview3D = forwardRef<CreationPreview3DHandle, CreationPre
       fill.position.set(-5, 2.5, 6);
       scene.add(fill);
 
-      // Studio matte floor
       const floorGeo = new THREE.CircleGeometry(11, 48);
       const floorMat = new THREE.MeshStandardMaterial({
         color: '#0f1623',
@@ -298,7 +341,6 @@ export const CreationPreview3D = forwardRef<CreationPreview3DHandle, CreationPre
       floor.receiveShadow = true;
       scene.add(floor);
 
-      // Metric Blender-style grid
       const grid = new THREE.GridHelper(16, 32, '#f59e0b', '#334155');
       grid.position.y = 0.002;
       const gridMats = Array.isArray(grid.material) ? grid.material : [grid.material];
@@ -308,7 +350,6 @@ export const CreationPreview3D = forwardRef<CreationPreview3DHandle, CreationPre
       });
       scene.add(grid);
 
-      // X (red) Y (green) Z (blue) origin axes
       const axes = new THREE.AxesHelper(2.2);
       axes.position.y = 0.01;
       scene.add(axes);
@@ -316,12 +357,15 @@ export const CreationPreview3D = forwardRef<CreationPreview3DHandle, CreationPre
       const holder = new THREE.Group();
       scene.add(holder);
 
-      // Selection bounding box helper
-      const boxHelper = new THREE.BoxHelper(new THREE.Object3D(), 0xf59e0b);
-      boxHelper.visible = false;
-      scene.add(boxHelper);
+      const multiPivot = new THREE.Group();
+      multiPivot.userData.isMultiPivot = true;
+      scene.add(multiPivot);
 
-      // OrbitControls
+      const combinedBox = new THREE.Box3();
+      const selectionBox = new THREE.Box3Helper(combinedBox, 0xf59e0b);
+      selectionBox.visible = false;
+      scene.add(selectionBox);
+
       const orbit = new OrbitControls(camera, renderer.domElement);
       orbit.enableDamping = true;
       orbit.dampingFactor = 0.08;
@@ -330,13 +374,101 @@ export const CreationPreview3D = forwardRef<CreationPreview3DHandle, CreationPre
       orbit.maxPolarAngle = Math.PI * 0.495;
       orbit.target.set(0, 1.3, 0);
 
-      // TransformControls (Three.js r169+: must add getHelper() to scene!)
       const transform = new TransformControls(camera, renderer.domElement);
       transform.setSize(0.85);
       const transformHelper = transform.getHelper();
       scene.add(transformHelper);
 
-      const emitTransform = (commit: boolean) => {
+      const tmpVec = new THREE.Vector3();
+      const tmpDeltaQuat = new THREE.Quaternion();
+      const tmpInvStartQuat = new THREE.Quaternion();
+      const tmpEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+
+      const applyAndEmitMulti = (commit: boolean) => {
+        const c = ctxRef.current;
+        if (!c || !c.multiDragState) return;
+        const ds = c.multiDragState;
+        const modeNow = propsRef.current.gizmoMode;
+        const updates: PartTransformUpdate[] = [];
+
+        if (modeNow === 'translate') {
+          const dx = c.multiPivot.position.x - ds.pivotStartPos.x;
+          const dy = c.multiPivot.position.y - ds.pivotStartPos.y;
+          const dz = c.multiPivot.position.z - ds.pivotStartPos.z;
+          for (const entry of ds.entries) {
+            const nx = entry.origPos.x + dx;
+            const ny = Math.max(0, entry.origPos.y + dy);
+            const nz = entry.origPos.z + dz;
+            entry.node.position.set(nx, ny, nz);
+            updates.push({
+              id: entry.id,
+              patch: {
+                x: Number(nx.toFixed(2)),
+                y: Number(ny.toFixed(2)),
+                z: Number(nz.toFixed(2)),
+              },
+            });
+          }
+        } else if (modeNow === 'rotate') {
+          tmpInvStartQuat.copy(ds.pivotStartQuat).invert();
+          tmpDeltaQuat.copy(c.multiPivot.quaternion).multiply(tmpInvStartQuat);
+          for (const entry of ds.entries) {
+            tmpVec.copy(entry.origPos).sub(ds.pivotStartPos).applyQuaternion(tmpDeltaQuat).add(ds.pivotStartPos);
+            const ny = Math.max(0, tmpVec.y);
+            entry.node.position.set(tmpVec.x, ny, tmpVec.z);
+            entry.node.quaternion.copy(tmpDeltaQuat).multiply(entry.origQuat);
+            tmpEuler.setFromQuaternion(entry.node.quaternion, 'YXZ');
+            updates.push({
+              id: entry.id,
+              patch: {
+                x: Number(tmpVec.x.toFixed(2)),
+                y: Number(ny.toFixed(2)),
+                z: Number(tmpVec.z.toFixed(2)),
+                rotX: Number(tmpEuler.x.toFixed(3)),
+                rotY: Number(tmpEuler.y.toFixed(3)),
+                rotZ: Number(tmpEuler.z.toFixed(3)),
+              },
+            });
+          }
+        } else if (modeNow === 'scale') {
+          const sx = c.multiPivot.scale.x / Math.max(0.01, ds.pivotStartScale.x);
+          const sy = c.multiPivot.scale.y / Math.max(0.01, ds.pivotStartScale.y);
+          const sz = c.multiPivot.scale.z / Math.max(0.01, ds.pivotStartScale.z);
+          const avgScale = (sx + sy + sz) / 3;
+          for (const entry of ds.entries) {
+            const rel = tmpVec.copy(entry.origPos).sub(ds.pivotStartPos);
+            const nx = ds.pivotStartPos.x + rel.x * sx;
+            const ny = Math.max(0, ds.pivotStartPos.y + rel.y * sy);
+            const nz = ds.pivotStartPos.z + rel.z * sz;
+            entry.node.position.set(nx, ny, nz);
+            const nw = Math.max(0.08, Number((entry.origW * avgScale).toFixed(2)));
+            const nh = Math.max(0.08, Number((entry.origH * avgScale).toFixed(2)));
+            const nd = Math.max(0.08, Number((entry.origD * avgScale).toFixed(2)));
+            updates.push({
+              id: entry.id,
+              patch: {
+                x: Number(nx.toFixed(2)),
+                y: Number(ny.toFixed(2)),
+                z: Number(nz.toFixed(2)),
+                w: nw,
+                h: nh,
+                d: nd,
+              },
+            });
+          }
+          if (commit) {
+            c.multiPivot.scale.set(1, 1, 1);
+          }
+        }
+
+        updateSelectionOutline(c, ds.entries.map((e) => e.id));
+        if (commit) {
+          c.multiDragState = null;
+        }
+        propsRef.current.onPartsTransformChange?.(updates, commit);
+      };
+
+      const emitSingle = (commit: boolean) => {
         const obj = transform.object;
         const c = ctxRef.current;
         if (!obj || !c) return;
@@ -347,27 +479,35 @@ export const CreationPreview3D = forwardRef<CreationPreview3DHandle, CreationPre
 
         const m = propsRef.current.gizmoMode;
         if (m === 'translate') {
-          propsRef.current.onPartTransformChange?.(
-            partId,
-            {
-              x: Number(obj.position.x.toFixed(2)),
-              y: Number(Math.max(0, obj.position.y).toFixed(2)),
-              z: Number(obj.position.z.toFixed(2)),
-            },
+          propsRef.current.onPartsTransformChange?.(
+            [
+              {
+                id: partId,
+                patch: {
+                  x: Number(obj.position.x.toFixed(2)),
+                  y: Number(Math.max(0, obj.position.y).toFixed(2)),
+                  z: Number(obj.position.z.toFixed(2)),
+                },
+              },
+            ],
             commit
           );
         } else if (m === 'rotate') {
-          propsRef.current.onPartTransformChange?.(
-            partId,
-            {
-              rotX: Number(obj.rotation.x.toFixed(3)),
-              rotY: Number(obj.rotation.y.toFixed(3)),
-              rotZ: Number(obj.rotation.z.toFixed(3)),
-            },
+          propsRef.current.onPartsTransformChange?.(
+            [
+              {
+                id: partId,
+                patch: {
+                  rotX: Number(obj.rotation.x.toFixed(3)),
+                  rotY: Number(obj.rotation.y.toFixed(3)),
+                  rotZ: Number(obj.rotation.z.toFixed(3)),
+                },
+              },
+            ],
             commit
           );
         } else if (m === 'scale') {
-          const base = c.lastScaleBaseline ?? {
+          const base = c.singleScaleBaseline ?? {
             w: part.w,
             h: part.h,
             d: part.d,
@@ -380,10 +520,11 @@ export const CreationPreview3D = forwardRef<CreationPreview3DHandle, CreationPre
           const d = Math.max(0.08, Number((base.d * (obj.scale.z / Math.max(0.01, base.sz))).toFixed(2)));
           if (commit) {
             obj.scale.set(1, 1, 1);
-            c.lastScaleBaseline = null;
+            c.singleScaleBaseline = null;
           }
-          propsRef.current.onPartTransformChange?.(partId, { w, h, d }, commit);
+          propsRef.current.onPartsTransformChange?.([{ id: partId, patch: { w, h, d } }], commit);
         }
+        updateSelectionOutline(c, propsRef.current.selectedPartIds);
       };
 
       const onDraggingChanged = (event: { value: unknown }) => {
@@ -391,40 +532,67 @@ export const CreationPreview3D = forwardRef<CreationPreview3DHandle, CreationPre
         isGizmoDraggingRef.current = dragging;
         orbit.enabled = !dragging;
         const c = ctxRef.current;
-        if (!c) return;
-        if (dragging && transform.object) {
-          const pid = transform.object.userData.partId as string | undefined;
-          const part = propsRef.current.assetParts?.find((p) => p.id === pid);
-          if (part) {
-            c.lastScaleBaseline = {
-              w: part.w,
-              h: part.h,
-              d: part.d,
-              sx: transform.object.scale.x || 1,
-              sy: transform.object.scale.y || 1,
-              sz: transform.object.scale.z || 1,
+        if (!c || !transform.object) return;
+
+        if (transform.object.userData.isMultiPivot) {
+          if (dragging) {
+            const entries: MultiDragEntry[] = [];
+            for (const id of propsRef.current.selectedPartIds) {
+              const part = propsRef.current.assetParts?.find((p) => p.id === id);
+              const node = c.partNodes.get(id);
+              if (!part || !node || part.locked || part.visible === false) continue;
+              entries.push({
+                id,
+                node,
+                origPos: node.position.clone(),
+                origQuat: node.quaternion.clone(),
+                origW: part.w,
+                origH: part.h,
+                origD: part.d,
+              });
+            }
+            c.multiDragState = {
+              pivotStartPos: c.multiPivot.position.clone(),
+              pivotStartQuat: c.multiPivot.quaternion.clone(),
+              pivotStartScale: c.multiPivot.scale.clone(),
+              entries,
             };
+          } else {
+            applyAndEmitMulti(true);
           }
-        } else if (!dragging && transform.object) {
-          emitTransform(true);
+        } else {
+          if (dragging) {
+            const pid = transform.object.userData.partId as string | undefined;
+            const part = propsRef.current.assetParts?.find((p) => p.id === pid);
+            if (part) {
+              c.singleScaleBaseline = {
+                w: part.w,
+                h: part.h,
+                d: part.d,
+                sx: transform.object.scale.x || 1,
+                sy: transform.object.scale.y || 1,
+                sz: transform.object.scale.z || 1,
+              };
+            }
+          } else {
+            emitSingle(true);
+          }
         }
       };
 
       const onObjectChange = () => {
         const c = ctxRef.current;
-        if (!c) return;
-        if (transform.object && c.boxHelper.visible) {
-          c.boxHelper.update();
-        }
-        if (isGizmoDraggingRef.current) {
-          emitTransform(false);
+        if (!c || !isGizmoDraggingRef.current || !transform.object) return;
+        if (transform.object.userData.isMultiPivot) {
+          applyAndEmitMulti(false);
+        } else {
+          emitSingle(false);
         }
       };
 
       transform.addEventListener('dragging-changed', onDraggingChanged);
       transform.addEventListener('objectChange', onObjectChange);
 
-      // Direct raycast click selection (ignores orbit/gizmo drags)
       const raycaster = new THREE.Raycaster();
       const pointer = new THREE.Vector2();
       let downPos = { x: 0, y: 0 };
@@ -458,15 +626,18 @@ export const CreationPreview3D = forwardRef<CreationPreview3DHandle, CreationPre
           return false;
         });
 
+        const additive = e.ctrlKey || e.metaKey || e.shiftKey;
         if (hitWithPart) {
           let curr: THREE.Object3D | null = hitWithPart.object;
           while (curr && curr !== c.holder) {
             if (curr.userData.partId) {
-              propsRef.current.onSelectPart(curr.userData.partId as string);
+              propsRef.current.onSelectPart(curr.userData.partId as string, additive);
               return;
             }
             curr = curr.parent;
           }
+        } else if (!additive) {
+          propsRef.current.onSelectPart(null, false);
         }
       };
 
@@ -482,10 +653,12 @@ export const CreationPreview3D = forwardRef<CreationPreview3DHandle, CreationPre
         transform,
         transformHelper,
         holder,
+        multiPivot,
         grid,
         axes,
         floor,
-        boxHelper,
+        selectionBox,
+        combinedBox,
         partNodes: new Map(),
         activeRig: null,
         disposables: [],
@@ -493,7 +666,8 @@ export const CreationPreview3D = forwardRef<CreationPreview3DHandle, CreationPre
         targetY: 1.3,
         baseDistance: 6.8,
         camGoal: null,
-        lastScaleBaseline: null,
+        singleScaleBaseline: null,
+        multiDragState: null,
       };
 
       const handleResize = () => {
@@ -536,9 +710,6 @@ export const CreationPreview3D = forwardRef<CreationPreview3DHandle, CreationPre
         }
 
         c.orbit.update();
-        if (c.boxHelper.visible) {
-          c.boxHelper.update();
-        }
         renderer.render(scene, camera);
       };
 
@@ -572,7 +743,7 @@ export const CreationPreview3D = forwardRef<CreationPreview3DHandle, CreationPre
         gridMats.forEach((m) => m.dispose());
         axes.geometry.dispose();
         (axes.material as THREE.Material).dispose();
-        boxHelper.dispose();
+        selectionBox.dispose();
         envTex.dispose();
         pmrem.dispose();
         renderer.dispose();
@@ -583,7 +754,6 @@ export const CreationPreview3D = forwardRef<CreationPreview3DHandle, CreationPre
       };
     }, []);
 
-    // Update grid & gizmo settings cleanly without rebuild
     useEffect(() => {
       const ctx = ctxRef.current;
       if (!ctx) return;
@@ -607,7 +777,6 @@ export const CreationPreview3D = forwardRef<CreationPreview3DHandle, CreationPre
       }
     }, [gizmoMode, gizmoSpace, snapStep]);
 
-    // Rebuild character or asset geometry only when structural signature changes
     useEffect(() => {
       const ctx = ctxRef.current;
       if (!ctx) return;
@@ -615,7 +784,7 @@ export const CreationPreview3D = forwardRef<CreationPreview3DHandle, CreationPre
       if (mode === 'character' && characterConfig) {
         lastGeoSigRef.current = '';
         ctx.transform.detach();
-        ctx.boxHelper.visible = false;
+        ctx.selectionBox.visible = false;
         ctx.partNodes.clear();
 
         while (ctx.holder.children.length > 0) {
@@ -644,7 +813,6 @@ export const CreationPreview3D = forwardRef<CreationPreview3DHandle, CreationPre
 
       if (mode === 'asset' && assetParts) {
         if (geoSig === lastGeoSigRef.current && ctx.partNodes.size > 0) {
-          // Fast path: only sync positions / rotations in place without geometry rebuild
           if (!isGizmoDraggingRef.current) {
             for (const part of assetParts) {
               const node = ctx.partNodes.get(part.id);
@@ -655,6 +823,7 @@ export const CreationPreview3D = forwardRef<CreationPreview3DHandle, CreationPre
                 node.visible = part.visible !== false;
               }
             }
+            updateSelectionOutline(ctx, propsRef.current.selectedPartIds);
           }
           return;
         }
@@ -695,49 +864,68 @@ export const CreationPreview3D = forwardRef<CreationPreview3DHandle, CreationPre
       }
     }, [mode, characterConfig, assetParts, geoSig]);
 
-    // Attach TransformControls + BoxHelper to the selected part node
+    // Attach TransformControls to single part OR multiPivot for group/multi-selection
     useEffect(() => {
       const ctx = ctxRef.current;
-      if (!ctx) return;
+      if (!ctx || isGizmoDraggingRef.current) return;
 
-      if (mode !== 'asset' || !selectedPartId) {
+      if (mode !== 'asset' || selectedPartIds.length === 0) {
         ctx.transform.detach();
-        ctx.boxHelper.visible = false;
+        ctx.selectionBox.visible = false;
         return;
       }
 
-      const node = ctx.partNodes.get(selectedPartId);
-      const part = assetParts?.find((p) => p.id === selectedPartId);
-      if (!node || !part || part.visible === false) {
+      const validParts = selectedPartIds
+        .map((id) => ({
+          id,
+          part: assetParts?.find((p) => p.id === id),
+          node: ctx.partNodes.get(id),
+        }))
+        .filter((x) => x.part && x.node && x.part.visible !== false);
+
+      if (validParts.length === 0) {
         ctx.transform.detach();
-        ctx.boxHelper.visible = false;
+        ctx.selectionBox.visible = false;
         return;
       }
 
-      ctx.boxHelper.setFromObject(node);
-      ctx.boxHelper.visible = true;
+      updateSelectionOutline(
+        ctx,
+        validParts.map((v) => v.id)
+      );
 
-      if (part.locked) {
+      const unlocked = validParts.filter((v) => !v.part!.locked);
+      if (unlocked.length === 0) {
         ctx.transform.detach();
+        return;
+      }
+
+      if (unlocked.length === 1) {
+        ctx.transform.attach(unlocked[0].node!);
       } else {
-        ctx.transform.attach(node);
+        const center = new THREE.Vector3();
+        ctx.combinedBox.getCenter(center);
+        ctx.multiPivot.position.copy(center);
+        ctx.multiPivot.rotation.set(0, 0, 0);
+        ctx.multiPivot.scale.set(1, 1, 1);
+        ctx.transform.attach(ctx.multiPivot);
       }
-    }, [mode, selectedPartId, assetParts, geoSig]);
+    }, [mode, selectionKey, assetParts, geoSig]);
 
     return (
-      <div className="relative h-full min-h-[300px] w-full overflow-hidden rounded-xl border border-white/15 bg-gradient-to-b from-[#1a2232] via-[#121826] to-[#0c111b] select-none">
+      <div className="relative h-full min-h-[340px] w-full overflow-hidden rounded-xl border border-white/15 bg-gradient-to-b from-[#1a2232] via-[#121826] to-[#0c111b] select-none">
         <div ref={containerRef} className="h-full w-full touch-none" />
 
         {contextLost && (
           <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#0d111a]/95 p-4 text-center">
             <p className="text-xs font-semibold text-white">Rendu 3D momentanément interrompu</p>
             <p className="mt-1 text-[11px] text-white/60">
-              Votre modèle est conservé. Patientez quelques instants ou changez d’onglet pour relancer la vue.
+              Votre modèle est conservé. Patientez quelques instants pour relancer la vue.
             </p>
           </div>
         )}
 
-        {/* Discreet static camera controls (no heavy backdrop-blur over WebGL) */}
+        {/* Camera angle bar */}
         <div className="absolute bottom-3 left-3 flex items-center gap-1 rounded-lg border border-white/12 bg-[#0d121c]/90 p-1">
           {(
             [
@@ -763,7 +951,7 @@ export const CreationPreview3D = forwardRef<CreationPreview3DHandle, CreationPre
           ))}
         </div>
 
-        {/* Compact axis legend & auto-rotate */}
+        {/* Axis legend & auto-rotate */}
         <div className="absolute top-3 right-3 flex items-center gap-1.5">
           <div className="hidden sm:flex items-center gap-2 rounded-md border border-white/12 bg-[#0d121c]/90 px-2 py-1 font-mono text-[10px]">
             <span className="text-rose-400">X</span>
@@ -796,10 +984,12 @@ export const CreationPreview3D = forwardRef<CreationPreview3DHandle, CreationPre
           </button>
         </div>
 
-        {/* Discreet interaction hint */}
+        {/* Discreet hint */}
         <div className="pointer-events-none absolute top-3 left-3 rounded-md border border-white/10 bg-[#0d121c]/85 px-2 py-1 text-[10px] font-medium text-white/65">
           {mode === 'asset'
-            ? 'Clic: sélectionner · Glisser: orbite · Molette: zoom'
+            ? selectedPartIds.length > 1
+              ? `${selectedPartIds.length} pièces sélectionnées · Ctrl+G pour grouper`
+              : 'Clic: choisir · Ctrl+Clic: multi-sélection'
             : 'Glisser: tourner · Molette: zoom'}
         </div>
       </div>

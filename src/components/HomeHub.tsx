@@ -87,27 +87,38 @@ export function HomeHub({
     >
       {tab !== 'creation' && <VantaSkyBackground />}
 
-      {/* Docked Left Studio Sidebar */}
-      <aside className={`relative z-10 flex w-60 shrink-0 flex-col border-r border-white/15 p-4 ${tab === 'creation' ? 'bg-[#0b101b]/95' : 'bg-[#0b1322]/65 backdrop-blur-md'}`}>
-        <div className="mb-6 flex items-center gap-2.5 px-2">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-500 text-[#111318]">
+      {/* Docked Left Studio Sidebar (slim rail in Creation mode for full-width 3D workbench) */}
+      <aside
+        className={`relative z-10 flex shrink-0 flex-col border-r border-white/15 transition-all ${
+          tab === 'creation'
+            ? 'w-14 sm:w-16 items-center bg-[#0b101b] p-2'
+            : 'w-60 bg-[#0b1322]/65 p-4 backdrop-blur-md'
+        }`}
+      >
+        <div className={`mb-5 flex items-center gap-2.5 ${tab === 'creation' ? 'justify-center px-0' : 'px-2'}`}>
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-500 text-[#111318]">
             <Clapperboard className="h-4.5 w-4.5" />
           </div>
-          <div className="font-[var(--font-display)] text-xl font-extrabold tracking-tight text-white">
-            neobloc
-          </div>
+          {tab !== 'creation' && (
+            <div className="font-[var(--font-display)] text-xl font-extrabold tracking-tight text-white">
+              neobloc
+            </div>
+          )}
         </div>
 
         <button
           type="button"
           onClick={() => setCreateOpen(true)}
-          className="mb-5 flex w-full items-center justify-center gap-2 rounded-lg bg-amber-500 hover:bg-amber-400 px-3 py-2.5 text-sm font-bold text-[#111318] transition-colors cursor-pointer"
+          title="Nouveau projet"
+          className={`mb-4 flex items-center justify-center gap-2 rounded-lg bg-amber-500 hover:bg-amber-400 font-bold text-[#111318] transition-colors cursor-pointer ${
+            tab === 'creation' ? 'h-9 w-9 p-0' : 'w-full px-3 py-2.5 text-sm'
+          }`}
         >
-          <Plus className="h-4 w-4" />
-          <span>Nouveau projet</span>
+          <Plus className="h-4 w-4 shrink-0" />
+          {tab !== 'creation' && <span>Nouveau projet</span>}
         </button>
 
-        <nav className="flex flex-col gap-1">
+        <nav className="flex w-full flex-col gap-1">
           {[
             { id: 'projects' as const, label: 'Mes projets', icon: FolderOpen, count: projects.length },
             { id: 'templates' as const, label: 'Modèles 3D', icon: LayoutGrid, count: STORY_TEMPLATES.length },
@@ -121,29 +132,37 @@ export function HomeHub({
                 key={item.id}
                 type="button"
                 onClick={() => setTab(item.id)}
-                className={`flex items-center justify-between rounded-lg px-3 py-2.5 text-sm font-medium transition-colors cursor-pointer ${
-                  active ? 'bg-white/15 text-white' : 'text-white/75 hover:bg-white/[0.08] hover:text-white'
-                }`}
+                title={item.label}
+                className={`flex items-center rounded-lg transition-colors cursor-pointer ${
+                  tab === 'creation'
+                    ? 'h-9 w-full justify-center px-0'
+                    : 'justify-between px-3 py-2.5 text-sm font-medium'
+                } ${active ? 'bg-white/15 text-white' : 'text-white/75 hover:bg-white/[0.08] hover:text-white'}`}
               >
                 <span className="inline-flex items-center gap-2.5">
-                  <Icon className={`h-4 w-4 ${active ? 'text-amber-400' : ''}`} />
-                  <span>{item.label}</span>
+                  <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-amber-400' : ''}`} />
+                  {tab !== 'creation' && <span>{item.label}</span>}
                 </span>
-                <span className="font-mono tabular-nums text-xs text-white/55">{item.count}</span>
+                {tab !== 'creation' && (
+                  <span className="font-mono tabular-nums text-xs text-white/55">{item.count}</span>
+                )}
               </button>
             );
           })}
         </nav>
 
-        <div className="mt-auto border-t border-white/15 pt-4 space-y-2.5">
-          <PWAInstallButton />
+        <div className={`mt-auto border-t border-white/15 pt-3 space-y-2 ${tab === 'creation' ? 'flex w-full flex-col items-center' : ''}`}>
+          {tab !== 'creation' && <PWAInstallButton />}
           <button
             type="button"
             onClick={() => fileRef.current?.click()}
-            className="flex w-full items-center justify-center gap-2 rounded-lg border border-white/15 bg-white/[0.08] hover:bg-white/[0.14] px-3 py-2 text-xs font-medium text-white/90 cursor-pointer"
+            title="Importer un projet JSON"
+            className={`flex items-center justify-center gap-2 rounded-lg border border-white/15 bg-white/[0.08] hover:bg-white/[0.14] text-white/90 cursor-pointer ${
+              tab === 'creation' ? 'h-9 w-9 p-0' : 'w-full px-3 py-2 text-xs font-medium'
+            }`}
           >
-            <Upload className="h-3.5 w-3.5" />
-            <span>Importer un projet JSON</span>
+            <Upload className="h-3.5 w-3.5 shrink-0" />
+            {tab !== 'creation' && <span>Importer un projet JSON</span>}
           </button>
           <input
             ref={fileRef}
@@ -156,40 +175,54 @@ export function HomeHub({
               e.target.value = '';
             }}
           />
-          <p className="px-1 text-[11px] text-white/50 leading-relaxed">
-            Mode hors ligne actif : projets, personnages, textures et pistes audio sauvegardés en local (IndexedDB).
-          </p>
+          {tab !== 'creation' && (
+            <p className="px-1 text-[11px] text-white/50 leading-relaxed">
+              Mode hors ligne actif : projets, personnages, textures et pistes audio sauvegardés en local (IndexedDB).
+            </p>
+          )}
         </div>
       </aside>
 
       {/* Main Content Area */}
-      <main className="relative z-10 flex-1 overflow-y-auto studio-scroll px-8 py-8">
-        <div className="mx-auto max-w-5xl">
+      <main
+        className={`relative z-10 flex-1 overflow-y-auto studio-scroll ${
+          tab === 'creation' ? 'px-3 py-3' : 'px-8 py-8'
+        }`}
+      >
+        <div className={tab === 'creation' ? 'w-full' : 'mx-auto max-w-5xl'}>
           {/* Header Row */}
-          <div className="mb-8 flex flex-wrap items-end justify-between gap-4 border-b border-white/15 pb-5">
-            <div>
-              <h1 className="font-[var(--font-display)] text-3xl font-extrabold tracking-tight text-white drop-shadow-sm">
-                {tab === 'projects' && 'Vos projets de studio'}
-                {tab === 'templates' && 'Modèles de scènes 3D'}
-                {tab === 'creation' && 'Atelier de création 3D'}
-                {tab === 'characters' && 'Bibliothèque de créations'}
-              </h1>
-              <p className="mt-1 text-sm text-white/80 drop-shadow-sm">
-                {tab === 'projects' && 'Reprenez un montage multi-scènes ou lancez une nouvelle vidéo interactive.'}
-                {tab === 'templates' && 'Des histoires déjà chorégraphiées avec transitions, caméras et sous-titres.'}
-                {tab === 'creation' && 'Créez des personnages, maisons et objets 3D enregistrés pour vos scènes.'}
-                {tab === 'characters' && 'Tous vos personnages, maisons et objets sauvegardés en local.'}
-              </p>
-            </div>
-            {tab === 'creation' ? (
+          {tab === 'creation' ? (
+            <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 border-b border-white/12 pb-2">
+              <div className="flex items-baseline gap-3">
+                <h1 className="font-[var(--font-display)] text-lg font-extrabold tracking-tight text-white">
+                  Atelier 3D
+                </h1>
+                <span className="hidden sm:inline text-xs text-white/55">
+                  Modélisez, groupez et assemblez vos pièces, roues et personnages
+                </span>
+              </div>
               <button
                 type="button"
                 onClick={() => setTab('characters')}
-                className="rounded-lg border border-white/20 bg-[#0b1322]/60 backdrop-blur-md hover:bg-[#0b1322]/80 px-4 py-2 text-xs font-semibold text-white cursor-pointer"
+                className="rounded-md border border-white/15 bg-white/[0.06] hover:bg-white/[0.12] px-3 py-1 text-xs font-semibold text-white cursor-pointer"
               >
                 Voir la bibliothèque
               </button>
-            ) : (
+            </div>
+          ) : (
+            <div className="mb-8 flex flex-wrap items-end justify-between gap-4 border-b border-white/15 pb-5">
+              <div>
+                <h1 className="font-[var(--font-display)] text-3xl font-extrabold tracking-tight text-white drop-shadow-sm">
+                  {tab === 'projects' && 'Vos projets de studio'}
+                  {tab === 'templates' && 'Modèles de scènes 3D'}
+                  {tab === 'characters' && 'Bibliothèque de créations'}
+                </h1>
+                <p className="mt-1 text-sm text-white/80 drop-shadow-sm">
+                  {tab === 'projects' && 'Reprenez un montage multi-scènes ou lancez une nouvelle vidéo interactive.'}
+                  {tab === 'templates' && 'Des histoires déjà chorégraphiées avec transitions, caméras et sous-titres.'}
+                  {tab === 'characters' && 'Tous vos personnages, maisons et objets sauvegardés en local.'}
+                </p>
+              </div>
               <button
                 type="button"
                 onClick={() => (tab === 'characters' ? setTab('creation') : setCreateOpen(true))}
@@ -197,8 +230,8 @@ export function HomeHub({
               >
                 {tab === 'characters' ? 'Créer un élément 3D' : 'Créer à partir d’un modèle'}
               </button>
-            )}
-          </div>
+            </div>
+          )}
 
           {/* PROJECTS GRID */}
           {tab === 'projects' && (
