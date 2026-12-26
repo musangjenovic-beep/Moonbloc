@@ -6,6 +6,7 @@ import {
   FolderOpen,
   Home,
   LayoutGrid,
+  LogOut,
   Plus,
   Sparkles,
   Trash2,
@@ -29,7 +30,11 @@ interface HomeHubProps {
   projects: StudioProject[];
   savedCharacters: SavedCharacterRecord[];
   savedAssets: SavedAssetRecord[];
+  userEmail: string;
+  syncStatus: 'syncing' | 'synced' | 'offline' | 'error';
+  syncError: string;
   onOpenProject: (project: StudioProject) => void;
+  onSignOut: () => void;
   onCreateProject: (title: string, format: AspectFormat, templateId: string) => void;
   onDuplicateProject: (project: StudioProject) => void;
   onDeleteProject: (id: string) => void;
@@ -54,7 +59,11 @@ export function HomeHub({
   projects,
   savedCharacters,
   savedAssets,
+  userEmail,
+  syncStatus,
+  syncError,
   onOpenProject,
+  onSignOut,
   onCreateProject,
   onDuplicateProject,
   onDeleteProject,
@@ -152,6 +161,34 @@ export function HomeHub({
         </nav>
 
         <div className={`mt-auto border-t border-white/15 pt-3 space-y-2 ${tab === 'creation' ? 'flex w-full flex-col items-center' : ''}`}>
+          {tab !== 'creation' && (
+            <div className="rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-2">
+              <div className="truncate text-[11px] font-medium text-white/80">{userEmail}</div>
+              <div
+                className={`mt-1 text-[10px] ${
+                  syncStatus === 'error'
+                    ? 'text-red-300'
+                    : syncStatus === 'offline'
+                    ? 'text-amber-200'
+                    : syncStatus === 'syncing'
+                    ? 'text-sky-200'
+                    : 'text-emerald-300'
+                }`}
+                title={syncError || undefined}
+              >
+                {syncStatus === 'error'
+                  ? 'Erreur de synchronisation'
+                  : syncStatus === 'offline'
+                  ? 'Hors ligne · sauvegardé localement'
+                  : syncStatus === 'syncing'
+                  ? 'Synchronisation…'
+                  : 'Projets synchronisés'}
+              </div>
+              {syncError && syncStatus === 'error' && (
+                <p className="mt-1 line-clamp-2 text-[9px] text-red-200/70">{syncError}</p>
+              )}
+            </div>
+          )}
           {tab !== 'creation' && <PWAInstallButton />}
           <button
             type="button"
@@ -177,9 +214,20 @@ export function HomeHub({
           />
           {tab !== 'creation' && (
             <p className="px-1 text-[11px] text-white/50 leading-relaxed">
-              Mode hors ligne actif : projets, personnages, textures et pistes audio sauvegardés en local (IndexedDB).
+              Les projets restent disponibles hors ligne. Les fichiers audio et la bibliothèque sont conservés sur cet appareil.
             </p>
           )}
+          <button
+            type="button"
+            onClick={onSignOut}
+            title="Se déconnecter"
+            className={`flex items-center justify-center gap-2 rounded-lg border border-white/15 bg-white/[0.08] hover:bg-white/[0.14] text-white/80 cursor-pointer ${
+              tab === 'creation' ? 'h-9 w-9 p-0' : 'w-full px-3 py-2 text-xs font-medium'
+            }`}
+          >
+            <LogOut className="h-3.5 w-3.5 shrink-0" />
+            {tab !== 'creation' && <span>Se déconnecter</span>}
+          </button>
         </div>
       </aside>
 

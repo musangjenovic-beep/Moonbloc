@@ -53,9 +53,12 @@ export function StudioViewport({
       onTimeUpdate: (t) => callbacksRef.current.onTimeUpdate(t),
       onPlayingChange: (p) => callbacksRef.current.onPlayingChange(p),
       onSelectCharacter: (id) => callbacksRef.current.onSelectCharacter(id),
-      onMoveCharacter: (id, x, z) => callbacksRef.current.onMoveCharacter(id, x, z),
+      onMoveCharacter: (id, x, z, sceneId) =>
+        callbacksRef.current.onMoveCharacter(id, x, z, sceneId),
       onSelectSceneObject: (id) => callbacksRef.current.onSelectSceneObject?.(id),
       onMoveSceneObject: (id, x, z) => callbacksRef.current.onMoveSceneObject?.(id, x, z),
+      onCameraChange: (sceneId, camera) =>
+        callbacksRef.current.onCameraChange?.(sceneId, camera),
       onBubbleUpdate: (b) => callbacksRef.current.onBubbleUpdate?.(b),
       onTransitionUpdate: (tr) => callbacksRef.current.onTransitionUpdate?.(tr),
       onAudioEnergy: (e) => callbacksRef.current.onAudioEnergy?.(e),
@@ -104,8 +107,15 @@ export function StudioViewport({
     engineRef.current?.setModelingMode(modelingMode);
   }, [modelingMode]);
 
+  const activeScene = project.scenes.find(
+    (scene) => currentTime >= scene.start && currentTime < scene.end
+  ) ?? project.scenes[project.scenes.length - 1];
+  const sceneTime = activeScene ? currentTime - activeScene.start : currentTime;
   const activeSub: SubtitleItem | undefined = project.subtitles.find(
-    (s) => currentTime >= s.start && currentTime <= s.end
+    (subtitle) =>
+      subtitle.sceneId === activeScene?.id &&
+      sceneTime >= subtitle.start &&
+      sceneTime <= subtitle.end
   );
 
   const selectedChar = project.characters.find((c) => c.id === selectedId);
@@ -114,7 +124,7 @@ export function StudioViewport({
   // Compute karaoke word index and pop-in scale
   const renderSubtitleText = (sub: SubtitleItem) => {
     const span = Math.max(0.2, sub.end - sub.start);
-    const frac = Math.min(1, Math.max(0, (currentTime - sub.start) / span));
+    const frac = Math.min(1, Math.max(0, (sceneTime - sub.start) / span));
     if (!sub.karaoke || sub.style === 'banner') {
       return sub.text;
     }
@@ -137,7 +147,7 @@ export function StudioViewport({
   };
 
   const popScale = activeSub
-    ? 0.88 + 0.12 * Math.min(1, Math.max(0, (currentTime - activeSub.start) / 0.18))
+    ? 0.88 + 0.12 * Math.min(1, Math.max(0, (sceneTime - activeSub.start) / 0.18))
     : 1;
 
   const zoomScale =

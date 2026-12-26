@@ -39,6 +39,7 @@ import type {
 } from '../types/studio';
 
 interface TimelineProProps {
+  mode?: 'montage' | 'scene';
   project: StudioProject;
   currentTime: number;
   playing: boolean;
@@ -89,6 +90,7 @@ function formatTimecode(sec: number, fps: number): string {
 }
 
 export function TimelinePro({
+  mode = 'montage',
   project,
   currentTime,
   playing,
@@ -154,7 +156,7 @@ export function TimelinePro({
     laneWidth: number;
   } | null>(null);
 
-  const duration = Math.max(4, project.duration);
+  const duration = Math.max(1, project.duration);
   const fps = project.exportQuality === '1080p' ? 24 : 30;
   const frameDuration = 1 / fps;
   const trackWidthPx = Math.max(760, Math.round(duration * 72 * zoom));
@@ -350,18 +352,26 @@ export function TimelinePro({
     activeTransitionSceneIdx > 0 ? project.scenes[activeTransitionSceneIdx - 1] : null;
 
   const addMenuItems = [
-    { label: 'Scène', desc: 'Nouveau plan collé', icon: Film, color: 'text-amber-400', action: onAddScene },
-    { label: 'Clé caméra', desc: 'Au curseur actuel', icon: Camera, color: 'text-violet-400', action: onAddCameraKey },
-    {
-      label: selectedChar ? `Action (${selectedChar.name})` : 'Action acteur',
-      desc: 'Animation / expression',
-      icon: User,
-      color: 'text-emerald-400',
-      action: onAddActionClip,
-    },
-    { label: 'Sous-titre', desc: 'Bulle ou texte TikTok', icon: Subtitles, color: 'text-yellow-300', action: onAddSubtitle },
-    { label: 'Effet 3D', desc: 'Confettis, pluie, fumée…', icon: Sparkles, color: 'text-fuchsia-400', action: () => onAddVfxClip?.() },
-    { label: 'Audio / Musique', desc: 'Ambiance ou voix-off', icon: Volume2, color: 'text-sky-400', action: onAddMusicPlaceholder },
+    ...(mode === 'montage'
+      ? [{ label: 'Scène', desc: 'Nouveau plan collé', icon: Film, color: 'text-amber-400', action: onAddScene }]
+      : []),
+    ...(mode === 'scene'
+      ? [{ label: 'Clé caméra', desc: 'Au curseur actuel', icon: Camera, color: 'text-violet-400', action: onAddCameraKey }]
+      : []),
+    ...(mode === 'scene'
+      ? [
+          {
+            label: selectedChar ? `Action (${selectedChar.name})` : 'Action acteur',
+            desc: 'Animation / expression',
+            icon: User,
+            color: 'text-emerald-400',
+            action: onAddActionClip,
+          },
+          { label: 'Sous-titre', desc: 'Bulle ou texte TikTok', icon: Subtitles, color: 'text-yellow-300', action: onAddSubtitle },
+          { label: 'Effet 3D', desc: 'Confettis, pluie, fumée…', icon: Sparkles, color: 'text-fuchsia-400', action: () => onAddVfxClip?.() },
+          { label: 'Audio / Musique', desc: 'Ambiance ou voix-off', icon: Volume2, color: 'text-sky-400', action: onAddMusicPlaceholder },
+        ]
+      : []),
   ];
 
   const handleOpenTransitionPopover = (e: React.MouseEvent<HTMLButtonElement>, sceneId: string) => {
@@ -383,7 +393,7 @@ export function TimelinePro({
       aria-label="Timeline multipiste"
     >
       {/* Floating Seam Transition Picker Popover */}
-      {open && transitionPopover && activeTransitionScene && prevTransitionScene && (
+      {mode === 'montage' && open && transitionPopover && activeTransitionScene && prevTransitionScene && (
         <div
           ref={popoverRef}
           style={{ left: transitionPopover.x, transform: 'translateX(-50%)' }}
@@ -758,18 +768,19 @@ export function TimelinePro({
               )}
             </div>
 
-            {[
-              { label: 'Scènes', icon: Film, color: 'text-amber-400' },
-              { label: 'Caméra', icon: Camera, color: 'text-violet-400' },
-              {
-                label: selectedChar ? selectedChar.name : 'Acteur',
-                icon: User,
-                color: 'text-emerald-400',
-              },
-              { label: 'Sous-titres', icon: Subtitles, color: 'text-yellow-300' },
-              { label: 'Effets 3D', icon: Sparkles, color: 'text-fuchsia-400' },
-              { label: 'Audio / Voix', icon: Volume2, color: 'text-sky-400' },
-            ].map((track) => {
+            {(mode === 'montage'
+              ? [{ label: 'Scènes', icon: Film, color: 'text-amber-400' }]
+              : [
+                  { label: 'Caméra', icon: Camera, color: 'text-violet-400' },
+                  {
+                    label: selectedChar ? selectedChar.name : 'Acteur',
+                    icon: User,
+                    color: 'text-emerald-400',
+                  },
+                  { label: 'Sous-titres', icon: Subtitles, color: 'text-yellow-300' },
+                  { label: 'Effets 3D', icon: Sparkles, color: 'text-fuchsia-400' },
+                  { label: 'Audio / Voix', icon: Volume2, color: 'text-sky-400' },
+                ]).map((track) => {
               const Icon = track.icon;
               return (
                 <div
@@ -812,6 +823,8 @@ export function TimelinePro({
                 ))}
               </div>
 
+              {mode === 'montage' && (
+              <>
               {/* Lane 1: Scenes (tightly packed + transition diamond buttons on every seam) */}
               <div className="relative h-[32px] border-b border-white/6">
                 {project.scenes.map((sc, idx) => {
@@ -893,8 +906,12 @@ export function TimelinePro({
                   );
                 })}
               </div>
+              </>
+              )}
 
               {/* Lane 2: Camera Keyframes */}
+              {mode === 'scene' && (
+              <>
               <div className="relative h-[32px] border-b border-white/6">
                 {project.cameraKeyframes.map((kf) => {
                   const sel = isSelected({ kind: 'camera', id: kf.id });
@@ -1118,6 +1135,8 @@ export function TimelinePro({
                   </div>
                 )}
               </div>
+              </>
+              )}
 
               {/* Playhead Needle (turns red & follows voiceover recording!) */}
               {voiceRecording && voiceRecording.phase === 'recording' ? (

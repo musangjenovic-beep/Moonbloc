@@ -5,6 +5,7 @@ import type {
   AnimationType,
   BubbleScreenProjection,
   CameraKeyframe,
+  CameraSnapshot,
   CharacterConfig,
   ExpressionType,
   LightingMood,
@@ -75,6 +76,7 @@ export interface EngineCallbacks {
   onMoveCharacter: (id: string, x: number, z: number, sceneId?: string) => void;
   onSelectSceneObject?: (id: string | null) => void;
   onMoveSceneObject?: (id: string, x: number, z: number) => void;
+  onCameraChange?: (sceneId: string, camera: CameraSnapshot) => void;
   onBubbleUpdate?: (bubble: BubbleScreenProjection | null) => void;
   onTransitionUpdate?: (transition: TransitionOverlayState) => void;
   onAudioEnergy?: (energy: number) => void;
@@ -181,6 +183,10 @@ export class StudioEngine {
   private camGoalPos: THREE.Vector3 | null = null;
   private camGoalTarget: THREE.Vector3 | null = null;
   private camGoalFov: number | null = null;
+  private cameraSceneId: string | null = null;
+  private cameraConfigSignature = '';
+  private playbackRange: { start: number; end: number } | null = null;
+  private contentSceneId: string | null = null;
 
   private recorder: MediaRecorder | null = null;
   private recordCanvas: HTMLCanvasElement | null = null;
@@ -263,6 +269,11 @@ export class StudioEngine {
       this.camGoalPos = null;
       this.camGoalTarget = null;
       this.camGoalFov = null;
+    });
+    this.controls.addEventListener('end', () => {
+      const activeScene = this.resolveActiveScene(this.currentTime);
+      this.contentSceneId = activeScene?.id ?? null;
+      if (activeScene) this.callbacks.onCameraChange?.(activeScene.id, this.getCameraSnapshot());
     });
 
     this.raycaster.layers.set(1);
@@ -429,10 +440,24 @@ export class StudioEngine {
   }
 
   public syncProject(project: StudioProject) {
+    const autoCameraChanged = this.project.autoCamera !== project.autoCamera;
     this.project = project;
     this.audio.setSettings(project.audioEnabled, project.audioVolume);
 
     const activeScene = this.resolveActiveScene(this.currentTime);
+    const cameraConfigSignature = JSON.stringify([
+      project.autoCamera,
+      activeScene?.camera,
+      project.cameraKeyframes.filter((keyframe) => keyframe.sceneId === activeScene?.id),
+    ]);
+    if (
+      !this.modelingMode &&
+      (autoCameraChanged ||
+        activeScene?.id !== this.cameraSceneId ||
+        cameraConfigSignature !== this.cameraConfigSignature)
+    ) {
+      this.applyCameraForTime(this.currentTime, true);
+    }
     const activePreset = activeScene?.scenePreset ?? project.scenePreset;
     const activeMood = activeScene?.lighting ?? project.lighting;
     const activeWeather = activeScene?.weather ?? project.weather;
@@ -456,7 +481,7 @@ export class StudioEngine {
       this.currentPreset = activePreset;
     }
 
-    this.syncSceneObjects(project.sceneObjects || []);
+    this.syncSceneObjects(project.sceneObjects.filter((object) => object.sceneId === activeScene?.id));
 
     if (this.currentMood !== activeMood) {
       this.applyLightingMood(activeMood);
@@ -751,6 +776,8 @@ export class StudioEngine {
       this.camGoalPos = null;
       this.camGoalTarget = null;
       this.camGoalFov = null;
+    } else {
+      this.applyCameraForTime(this.currentTime, true);
     }
   }
 
@@ -762,8 +789,21 @@ export class StudioEngine {
   public setPlaying(playing: boolean) {
     this.playing = playing;
     this.audio.setPlaying(playing);
-    this.audio.syncClips(this.project.audioClips || [], this.currentTime, playing);
+    const activeScene = this.resolveActiveScene(this.currentTime);
+    const localTime = activeScene ? this.currentTime - activeScene.start : this.currentTime;
+    this.audio.syncClips(
+      this.project.audioClips.filter((clip) => clip.sceneId === activeScene?.id),
+      localTime,
+      playing
+    );
     this.callbacks.onPlayingChange(playing);
+  }
+
+  public setPlaybackRange(range: { start: number; end: number } | null) {
+    this.playbackRange = range;
+    if (range && (this.currentTime < range.start || this.currentTime >= range.end)) {
+      this.seek(range.start);
+    }
   }
 
   public setLoop(loop: boolean) {
@@ -771,15 +811,21 @@ export class StudioEngine {
   }
 
   public seek(time: number) {
-    this.currentTime = Math.max(0, Math.min(this.project.duration, time));
+    const minTime = this.playbackRange?.start ?? 0;
+    const maxTime = this.playbackRange?.end ?? this.project.duration;
+    this.currentTime = Math.max(minTime, Math.min(maxTime, time));
     this.audio.stopAllClips();
     if (this.playing) {
-      this.audio.syncClips(this.project.audioClips || [], this.currentTime, true);
+      const activeScene = this.resolveActiveScene(this.currentTime);
+      const localTime = activeScene ? this.currentTime - activeScene.start : this.currentTime;
+      this.audio.syncClips(
+        this.project.audioClips.filter((clip) => clip.sceneId === activeScene?.id),
+        localTime,
+        true
+      );
     }
     this.callbacks.onTimeUpdate(this.currentTime);
-    if (this.project.autoCamera && !this.modelingMode) {
-      this.applyCameraKeyframes(this.currentTime, true);
-    }
+    if (!this.modelingMode) this.applyCameraForTime(this.currentTime, true);
   }
 
   public getCameraSnapshot(): { position: [number, number, number]; target: [number, number, number]; fov: number } {
@@ -1058,7 +1104,16 @@ export class StudioEngine {
   }
 
   private getActiveSubtitle(): SubtitleItem | undefined {
-    return this.project.subtitles.find((s) => this.currentTime >= s.start && this.currentTime <= s.end);
+    const scene = this.resolveActiveScene(this.currentTime);
+    const time = this.getSceneLocalTime(scene);
+    return this.project.subtitles.find(
+      (subtitle) =>
+        subtitle.sceneId === scene?.id && time >= subtitle.start && time <= subtitle.end
+    );
+  }
+
+  private getSceneLocalTime(scene = this.resolveActiveScene(this.currentTime)) {
+    return scene ? this.currentTime - scene.start : this.currentTime;
   }
 
   private computeBubbleProjection(activeSub?: SubtitleItem): BubbleScreenProjection | null {
@@ -1071,7 +1126,7 @@ export class StudioEngine {
     if (_headVec.z > 1) return null;
     const x = (_headVec.x + 1) / 2;
     const y = (-_headVec.y + 1) / 2;
-    const progress = Math.min(1, Math.max(0, (this.currentTime - activeSub.start) / 0.25));
+    const progress = Math.min(1, Math.max(0, (this.getSceneLocalTime() - activeSub.start) / 0.25));
     return {
       visible: x > 0.02 && x < 0.98 && y > 0.04 && y < 0.92,
       x,
@@ -1132,6 +1187,7 @@ export class StudioEngine {
     }
 
     const activeSub = this.getActiveSubtitle();
+    const subtitleTime = this.getSceneLocalTime();
 
     // Draw scene transition overlay on exported video
     const trState = this.computeTransitionState();
@@ -1209,8 +1265,8 @@ export class StudioEngine {
     // Draw active subtitle (only if enabled globally)
     if (this.project.subtitlesEnabled !== false && activeSub && activeSub.text.trim()) {
       const span = Math.max(0.2, activeSub.end - activeSub.start);
-      const frac = Math.min(1, Math.max(0, (this.currentTime - activeSub.start) / span));
-      const popScale = 0.85 + 0.15 * Math.min(1, (this.currentTime - activeSub.start) / 0.18);
+      const frac = Math.min(1, Math.max(0, (subtitleTime - activeSub.start) / span));
+      const popScale = 0.85 + 0.15 * Math.min(1, (subtitleTime - activeSub.start) / 0.18);
       const posY = this.project.subtitlePositionY ?? activeSub.positionY;
       const y = (posY / 100) * ch;
       const subScale = this.project.subtitleScale ?? 1.0;
@@ -1360,7 +1416,8 @@ export class StudioEngine {
   private resolveCharacterAction(
     cfg: CharacterConfig,
     time: number,
-    fallback?: SceneCharacterState
+    fallback?: SceneCharacterState,
+    sceneId?: string
   ): {
     animation: AnimationType;
     expression: ExpressionType;
@@ -1373,7 +1430,9 @@ export class StudioEngine {
     hasClip: boolean;
   } {
     if (this.playing || time > 0.05) {
-      const clip = cfg.actionClips?.find((c) => time >= c.start && time < c.end);
+      const clip = cfg.actionClips?.find(
+        (action) => action.sceneId === sceneId && time >= action.start && time < action.end
+      );
       if (clip) {
         const span = Math.max(0.05, clip.end - clip.start);
         return {
@@ -1398,8 +1457,42 @@ export class StudioEngine {
     };
   }
 
-  private applyCameraKeyframes(time: number, instant: boolean) {
-    const kfs = [...this.project.cameraKeyframes].sort((a, b) => a.time - b.time);
+  private applyCameraForTime(time: number, instant: boolean) {
+    const activeScene = this.resolveActiveScene(time);
+    if (!activeScene) return;
+    this.cameraSceneId = activeScene.id;
+
+    const sceneKeyframes = this.project.cameraKeyframes.filter(
+      (keyframe) => keyframe.sceneId === activeScene.id
+    );
+    this.cameraConfigSignature = JSON.stringify([
+      this.project.autoCamera,
+      activeScene.camera,
+      sceneKeyframes,
+    ]);
+    if (this.project.autoCamera && sceneKeyframes.length > 0) {
+      this.applyCameraKeyframes(time - activeScene.start, instant, sceneKeyframes);
+      return;
+    }
+
+    const camera = activeScene.camera;
+    if (!camera) return;
+    this.camGoalPos = null;
+    this.camGoalTarget = null;
+    this.camGoalFov = null;
+    if (instant) {
+      this.camera.position.set(...camera.position);
+      this.controls.target.set(...camera.target);
+      this.camera.fov = camera.fov;
+      this.camera.updateProjectionMatrix();
+      this.controls.update();
+    } else {
+      this.goToCameraPreset(camera.position, camera.target, camera.fov);
+    }
+  }
+
+  private applyCameraKeyframes(time: number, instant: boolean, keyframes: CameraKeyframe[]) {
+    const kfs = [...keyframes].sort((a, b) => a.time - b.time);
     if (kfs.length === 0) return;
 
     let k0: CameraKeyframe = kfs[0];
@@ -1465,7 +1558,12 @@ export class StudioEngine {
     rig.root.scale.setScalar(eff.scale);
 
     const resolved = isPlayback
-      ? this.resolveCharacterAction(cfg, this.currentTime, eff)
+      ? this.resolveCharacterAction(
+          cfg,
+          activeScene ? this.currentTime - activeScene.start : this.currentTime,
+          eff,
+          activeScene?.id
+        )
       : {
           animation: eff.animation,
           expression: eff.expression,
@@ -2139,28 +2237,40 @@ export class StudioEngine {
 
     if (this.playing) {
       this.currentTime += dt;
-      if (this.currentTime >= this.project.duration) {
+      const playbackEnd = this.playbackRange?.end ?? this.project.duration;
+      if (this.currentTime >= playbackEnd) {
         if (this.isExporting) {
           this.currentTime = this.project.duration;
           this.recorder?.stop();
         } else if (this.loop) {
-          this.currentTime = 0;
+          this.currentTime = this.playbackRange?.start ?? 0;
           this.audio.stopAllClips();
         } else {
-          this.currentTime = this.project.duration;
+          this.currentTime = playbackEnd;
           this.setPlaying(false);
         }
       }
       if (this.isExporting) {
         this.callbacks.onExportProgress?.(this.currentTime / Math.max(0.1, this.project.duration));
       }
-      if (!this.modelingMode && this.project.autoCamera && this.project.cameraKeyframes.length > 0 && !this.camGoalPos) {
-        this.applyCameraKeyframes(this.currentTime, false);
-      }
     }
 
     // Multi-scene active environment, lighting, weather switching + audio clips sync
     const activeScene = this.resolveActiveScene(this.currentTime);
+    const sceneTime = activeScene ? this.currentTime - activeScene.start : this.currentTime;
+    const cameraSceneChanged = activeScene?.id !== this.cameraSceneId;
+    if (
+      !this.modelingMode &&
+      (cameraSceneChanged || (this.playing && this.project.autoCamera))
+    ) {
+      this.applyCameraForTime(this.currentTime, cameraSceneChanged);
+    }
+    if (activeScene?.id !== this.contentSceneId) {
+      this.contentSceneId = activeScene?.id ?? null;
+      this.syncSceneObjects(
+        this.project.sceneObjects.filter((object) => object.sceneId === activeScene?.id)
+      );
+    }
     const activePreset = activeScene?.scenePreset ?? this.project.scenePreset;
     const activeMood = activeScene?.lighting ?? this.project.lighting;
     const activeWeather = activeScene?.weather ?? this.project.weather;
@@ -2193,7 +2303,7 @@ export class StudioEngine {
     // Spawn active VFX timeline clips (confetti, hearts, stars, lightning, smoke)
     if (this.playing && this.project.vfxClips && this.project.vfxClips.length > 0) {
       for (const vfx of this.project.vfxClips) {
-        if (this.currentTime >= vfx.start && this.currentTime < vfx.end) {
+        if (vfx.sceneId === activeScene?.id && sceneTime >= vfx.start && sceneTime < vfx.end) {
           const last = this.vfxSpawnCooldown.get(vfx.id) ?? -99;
           const interval = vfx.type === 'lightning' ? 0.85 : 0.28;
           if (now / 1000 - last > interval) {
@@ -2211,7 +2321,11 @@ export class StudioEngine {
       this.renderer.toneMappingExposure = 1.08 + this.lightningFlash * 1.4;
     }
 
-    this.audio.syncClips(this.project.audioClips || [], this.currentTime, this.playing);
+    this.audio.syncClips(
+      this.project.audioClips.filter((clip) => clip.sceneId === activeScene?.id),
+      sceneTime,
+      this.playing
+    );
 
     const activeSub = this.getActiveSubtitle();
     if (this.playing && activeSub && activeSub.id !== this.lastSubIdForShake) {

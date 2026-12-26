@@ -232,6 +232,7 @@ export interface CustomAssetPart {
 
 export interface SceneObject {
   id: string;
+  sceneId?: string;
   type: SceneObjectType;
   name: string;
   x: number;
@@ -260,6 +261,7 @@ export type VfxType = 'confetti' | 'hearts' | 'stars' | 'lightning' | 'smoke';
 
 export interface VfxClip {
   id: string;
+  sceneId?: string;
   type: VfxType;
   name: string;
   start: number;
@@ -286,6 +288,7 @@ export type ExportQuality = '720p' | '1080p';
 
 export type WorkspaceMode =
   | 'montage'
+  | 'scenes'
   | 'scene'
   | 'characters'
   | 'textures'
@@ -296,6 +299,7 @@ export type HomeTab = 'projects' | 'templates' | 'creation' | 'characters';
 
 export interface CharacterActionClip {
   id: string;
+  sceneId?: string;
   start: number;
   end: number;
   animation: AnimationType;
@@ -335,6 +339,7 @@ export interface CharacterConfig {
 
 export interface SubtitleItem {
   id: string;
+  sceneId?: string;
   text: string;
   start: number;
   end: number;
@@ -347,8 +352,15 @@ export interface SubtitleItem {
 
 export interface CameraKeyframe {
   id: string;
+  sceneId?: string;
   label: string;
   time: number;
+  position: [number, number, number];
+  target: [number, number, number];
+  fov: number;
+}
+
+export interface CameraSnapshot {
   position: [number, number, number];
   target: [number, number, number];
   fov: number;
@@ -375,6 +387,7 @@ export interface SceneItem {
   weather: WeatherMode;
   transition: TransitionType;
   transitionDuration: number;
+  camera?: CameraSnapshot;
   busEnabled: boolean;
   motoEnabled: boolean;
   carEnabled: boolean;
@@ -384,6 +397,7 @@ export interface SceneItem {
 
 export interface AudioClip {
   id: string;
+  sceneId?: string;
   name: string;
   kind: 'music' | 'voiceover' | 'sfx';
   start: number;
@@ -396,6 +410,7 @@ export interface AudioClip {
 }
 
 export interface StudioProject {
+  timelineVersion?: number;
   id: string;
   title: string;
   createdAt: number;
