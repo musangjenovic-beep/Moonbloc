@@ -160,7 +160,7 @@ export function AuthPage({ initialError = '' }: AuthPageProps) {
                   {notice}
                 </p>
               )}
-              {mode === 'sign-up' && notice && (
+              {mode === 'sign-up' && email.trim() && (
                 <button
                   type="button"
                   onClick={() => void handleResendConfirmation()}
