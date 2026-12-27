@@ -299,8 +299,8 @@ export class StudioEngine {
     this.controls.enableDamping = !this.isSoftwareGl;
     this.controls.dampingFactor = 0.07;
     this.controls.maxPolarAngle = Math.PI * 0.485;
-    this.controls.minDistance = 3.5;
-    this.controls.maxDistance = 46;
+    this.controls.minDistance = 2.0;
+    this.controls.maxDistance = 60;
     this.controls.target.set(0, 1.85, -4);
     this.controls.update();
 
@@ -312,7 +312,29 @@ export class StudioEngine {
     this.controls.addEventListener('end', () => {
       const activeScene = this.resolveActiveScene(this.currentTime);
       this.contentSceneId = activeScene?.id ?? null;
-      if (activeScene) this.callbacks.onCameraChange?.(activeScene.id, this.getCameraSnapshot());
+      if (!activeScene) return;
+      const localTime = Math.max(0, this.currentTime - activeScene.start);
+      const hasShotAtTime =
+        this.project.autoCamera &&
+        getSceneShots(this.project, activeScene.id).some(
+          (s) => localTime >= s.start && localTime < s.end
+        );
+      const hasKeyframes =
+        this.project.autoCamera &&
+        this.project.cameraKeyframes.some((k) => k.sceneId === activeScene.id);
+      if (hasShotAtTime || hasKeyframes) {
+        // Keep the user's scouted angle free without fighting the active shot/keyframe
+        return;
+      }
+      const snap = this.getCameraSnapshot();
+      this.cameraConfigSignature = JSON.stringify([
+        this.project.autoCamera,
+        this.project.format,
+        snap,
+        this.project.cameraKeyframes.filter((keyframe) => keyframe.sceneId === activeScene.id),
+        getSceneShots(this.project, activeScene.id),
+      ]);
+      this.callbacks.onCameraChange?.(activeScene.id, snap);
     });
 
     this.raycaster.layers.set(1);
@@ -1571,39 +1593,39 @@ export class StudioEngine {
 
     // Priority 1: First-class Camera Shots (Plans) inside the scene
     if (this.project.autoCamera && sceneShots.length > 0) {
-      const shot =
-        sceneShots.find((s) => localTime >= s.start && localTime < s.end) ??
-        sceneShots[sceneShots.length - 1];
-      const actorPositions = Array.from(this.characters.values()).map((rig) => ({
-        id: rig.id,
-        x: rig.root.position.x,
-        z: rig.root.position.z,
-        rotationY: rig.root.rotation.y,
-        scale: rig.root.scale.y,
-        visible: rig.root.visible,
-      }));
-      const pose = evaluateCameraShot(shot, localTime, actorPositions, this.project.format);
-      const poseValid =
-        pose.position.every(Number.isFinite) &&
-        pose.target.every(Number.isFinite) &&
-        Number.isFinite(pose.fov);
-      if (!poseValid) return;
-      _vecA.set(...pose.position);
-      _vecB.set(...pose.target);
-      if (instant || shot.transitionIn === 'cut' || shot.transitionIn === 'fade') {
-        const blend = instant || localTime - shot.start < 0.08 ? 1 : 0.28;
-        this.camera.position.lerp(_vecA, blend);
-        this.controls.target.lerp(_vecB, blend);
-        this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, pose.fov, blend);
-        this.camera.updateProjectionMatrix();
-        if (instant) this.controls.update();
-      } else {
-        this.camera.position.lerp(_vecA, 0.12);
-        this.controls.target.lerp(_vecB, 0.12);
-        this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, pose.fov, 0.11);
-        this.camera.updateProjectionMatrix();
+      const shot = sceneShots.find((s) => localTime >= s.start && localTime < s.end);
+      if (shot) {
+        const actorPositions = Array.from(this.characters.values()).map((rig) => ({
+          id: rig.id,
+          x: rig.root.position.x,
+          z: rig.root.position.z,
+          rotationY: rig.root.rotation.y,
+          scale: rig.root.scale.y,
+          visible: rig.root.visible,
+        }));
+        const pose = evaluateCameraShot(shot, localTime, actorPositions, this.project.format);
+        const poseValid =
+          pose.position.every(Number.isFinite) &&
+          pose.target.every(Number.isFinite) &&
+          Number.isFinite(pose.fov);
+        if (!poseValid) return;
+        _vecA.set(...pose.position);
+        _vecB.set(...pose.target);
+        if (instant || shot.transitionIn === 'cut' || shot.transitionIn === 'fade') {
+          const blend = instant || localTime - shot.start < 0.08 ? 1 : 0.28;
+          this.camera.position.lerp(_vecA, blend);
+          this.controls.target.lerp(_vecB, blend);
+          this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, pose.fov, blend);
+          this.camera.updateProjectionMatrix();
+          if (instant) this.controls.update();
+        } else {
+          this.camera.position.lerp(_vecA, 0.12);
+          this.controls.target.lerp(_vecB, 0.12);
+          this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, pose.fov, 0.11);
+          this.camera.updateProjectionMatrix();
+        }
+        return;
       }
-      return;
     }
 
     // Priority 2: Legacy camera keyframes

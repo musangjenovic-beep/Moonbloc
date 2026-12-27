@@ -89,7 +89,6 @@ import {
   getSceneShots,
   hasSceneVideoOverride,
   isGlobalAudioClip,
-  packShotsTight,
   resolveEffectiveVisualSettings,
 } from './lib/projectHelpers';
 import {
@@ -1723,28 +1722,42 @@ export default function App() {
     const typeMeta = CAMERA_SHOT_TYPES.find((t) => t.id === presetType) ?? CAMERA_SHOT_TYPES[0];
     const snap = engineRef.current?.getCameraSnapshot() ?? { ...DEFAULT_SCENE_CAMERA };
     const existing = getSceneShots(project, activeScene.id);
-    const start = existing.length === 0 ? 0 : Math.max(0, Math.min(sceneDuration - 0.8, sceneLocalTime));
-    const end = existing.length === 0 ? sceneDuration : Math.min(sceneDuration, start + Math.max(1.5, sceneDuration * 0.35));
+    const defaultSpan = Math.min(sceneDuration, Math.max(1.8, Math.min(3.0, sceneDuration * 0.4)));
+    const start = Number(
+      Math.max(0, Math.min(Math.max(0, sceneDuration - 0.8), sceneLocalTime)).toFixed(2)
+    );
+    const end = Number(Math.min(sceneDuration, start + defaultSpan).toFixed(2));
+    const adjustedStart =
+      end - start < 0.8 ? Number(Math.max(0, end - defaultSpan).toFixed(2)) : start;
+
+    const visibleChars = project.characters.filter(
+      (c) => getSceneCharState(activeScene, c).visible
+    );
+    const primaryCharId =
+      (selectedId && visibleChars.some((c) => c.id === selectedId) ? selectedId : undefined) ??
+      visibleChars[0]?.id ??
+      project.characters[0]?.id;
+    const secondaryCharId =
+      visibleChars.find((c) => c.id !== primaryCharId)?.id ??
+      project.characters.find((c) => c.id !== primaryCharId)?.id;
+
     const shot = createShotFromPreset(
       activeScene.id,
-      start,
+      adjustedStart,
       end,
       presetType,
       `${typeMeta.short} ${existing.length + 1}`,
       snap.position,
       snap.target,
       snap.fov || typeMeta.defaultFov,
-      selectedId || undefined
+      primaryCharId,
+      secondaryCharId
     );
-    commitProject((prev) => {
-      const others = (prev.cameraShots || []).filter((s) => s.sceneId !== activeScene.id);
-      const nextSceneShots = packShotsTight([...existing, shot], sceneDuration);
-      return {
-        ...prev,
-        autoCamera: true,
-        cameraShots: [...others, ...nextSceneShots],
-      };
-    });
+    commitProject((prev) => ({
+      ...prev,
+      autoCamera: true,
+      cameraShots: [...(prev.cameraShots || []), shot],
+    }));
     setSelectedClip({ kind: 'shot', id: shot.id });
     notify(`Plan « ${shot.label} » ajouté.`);
   };
@@ -1983,11 +1996,10 @@ export default function App() {
           start: cut,
         };
         const others = (prev.cameraShots || []).filter((s) => s.sceneId !== activeScene.id);
-        const packed = packShotsTight(
-          shots.flatMap((s) => (s.id === target.id ? [left, right] : [s])),
-          sceneDuration
-        );
-        return { ...prev, cameraShots: [...others, ...packed] };
+        const nextSceneShots = shots
+          .flatMap((s) => (s.id === target.id ? [left, right] : [s]))
+          .sort((a, b) => a.start - b.start);
+        return { ...prev, cameraShots: [...others, ...nextSceneShots] };
       });
       notify('Plan caméra coupé en deux.');
     }
@@ -2090,11 +2102,11 @@ export default function App() {
         start: t,
         end: Number(Math.min(sceneDuration, t + span).toFixed(2)),
       };
-      commitProject((prev) => {
-        const others = (prev.cameraShots || []).filter((s) => s.sceneId !== activeScene.id);
-        const packed = packShotsTight([...getSceneShots(prev, activeScene.id), next], sceneDuration);
-        return { ...prev, autoCamera: true, cameraShots: [...others, ...packed] };
-      });
+      commitProject((prev) => ({
+        ...prev,
+        autoCamera: true,
+        cameraShots: [...(prev.cameraShots || []), next],
+      }));
       setSelectedClip({ kind: 'shot', id: next.id });
     } else if (clipboard.kind === 'vfx') {
       const base = clipboard.payload as VfxClip;
@@ -2183,20 +2195,20 @@ export default function App() {
     } else if (selectedClip.kind === 'shot' && activeScene) {
       const item = (p.cameraShots || []).find((s) => s.id === selectedClip.id);
       if (!item) return;
+      const span = Math.max(0.6, item.end - item.start);
+      const start = Number(Math.max(0, Math.min(sceneDuration - 0.6, item.end)).toFixed(2));
+      const end = Number(Math.min(sceneDuration, start + span).toFixed(2));
       const next: CameraShot = {
         ...item,
         id: `shot-${Date.now()}`,
         label: `${item.label} (copie)`,
+        start: end - start < 0.6 ? Math.max(0, Number((end - span).toFixed(2))) : start,
+        end,
       };
-      commitProject((prev) => {
-        const shots = getSceneShots(prev, activeScene.id);
-        const idx = shots.findIndex((s) => s.id === item.id);
-        const list = [...shots];
-        list.splice(idx >= 0 ? idx + 1 : list.length, 0, next);
-        const others = (prev.cameraShots || []).filter((s) => s.sceneId !== activeScene.id);
-        const packed = packShotsTight(list, sceneDuration);
-        return { ...prev, cameraShots: [...others, ...packed] };
-      });
+      commitProject((prev) => ({
+        ...prev,
+        cameraShots: [...(prev.cameraShots || []), next],
+      }));
       setSelectedClip({ kind: 'shot', id: next.id });
     }
     notify('Clip dupliqué.');
@@ -2307,17 +2319,10 @@ export default function App() {
         };
       }
       if (selectedClip.kind === 'shot') {
-        const target = (prev.cameraShots || []).find((s) => s.id === selectedClip.id);
-        const remaining = (prev.cameraShots || []).filter((s) => s.id !== selectedClip.id);
-        if (!target) return { ...prev, cameraShots: remaining };
-        const others = remaining.filter((s) => s.sceneId !== target.sceneId);
-        const sceneObj = prev.scenes.find((s) => s.id === target.sceneId);
-        const dur = sceneObj ? Math.max(1, sceneObj.end - sceneObj.start) : 4;
-        const repacked = packShotsTight(
-          remaining.filter((s) => s.sceneId === target.sceneId),
-          dur
-        );
-        return { ...prev, cameraShots: [...others, ...repacked] };
+        return {
+          ...prev,
+          cameraShots: (prev.cameraShots || []).filter((s) => s.id !== selectedClip.id),
+        };
       }
       if (selectedClip.kind === 'subtitle') {
         return { ...prev, subtitles: prev.subtitles.filter((s) => s.id !== selectedClip.id) };
@@ -2373,24 +2378,14 @@ export default function App() {
         };
       }
       if (clip.kind === 'shot' && activeScene) {
-        const shots = getSceneShots(prev, activeScene.id);
-        const idx = shots.findIndex((s) => s.id === clip.id);
-        if (idx === -1) return prev;
-        const moving = shots[idx];
-        const span = Math.max(0.6, moving.end - moving.start);
-        const dragCenter = newStart + span / 2;
-        const others = shots.filter((s) => s.id !== clip.id);
-        let insertIdx = 0;
-        for (let i = 0; i < others.length; i++) {
-          const mid = (others[i].start + others[i].end) / 2;
-          if (dragCenter > mid) insertIdx = i + 1;
-        }
-        if (insertIdx === idx) return prev;
-        others.splice(insertIdx, 0, moving);
-        const otherSceneShots = (prev.cameraShots || []).filter((s) => s.sceneId !== activeScene.id);
         return {
           ...prev,
-          cameraShots: [...otherSceneShots, ...packShotsTight(others, sceneDuration)],
+          cameraShots: (prev.cameraShots || []).map((s) => {
+            if (s.id !== clip.id) return s;
+            const span = Math.max(0.6, Math.min(sceneDuration, s.end - s.start));
+            const start = Number(Math.max(0, Math.min(sceneDuration - span, newStart)).toFixed(2));
+            return { ...s, start, end: Number((start + span).toFixed(2)) };
+          }),
         };
       }
       if (clip.kind === 'subtitle') {
@@ -2492,29 +2487,18 @@ export default function App() {
         };
       }
       if (clip.kind === 'shot' && activeScene) {
-        const list = getSceneShots(prev, activeScene.id).map((s) => ({ ...s }));
-        const idx = list.findIndex((s) => s.id === clip.id);
-        if (idx === -1) return prev;
-        const curr = list[idx];
-        if (Math.abs(newStart - curr.start) > 0.01 && idx > 0) {
-          const prevShot = list[idx - 1];
-          const clampedSeam = Number(
-            Math.max(prevShot.start + 0.6, Math.min(curr.end - 0.6, newStart)).toFixed(2)
-          );
-          prevShot.end = clampedSeam;
-          curr.start = clampedSeam;
-        } else if (idx < list.length - 1) {
-          const nextShot = list[idx + 1];
-          const clampedSeam = Number(
-            Math.max(curr.start + 0.6, Math.min(nextShot.end - 0.6, newEnd)).toFixed(2)
-          );
-          curr.end = clampedSeam;
-          nextShot.start = clampedSeam;
-        }
-        const others = (prev.cameraShots || []).filter((s) => s.sceneId !== activeScene.id);
         return {
           ...prev,
-          cameraShots: [...others, ...packShotsTight(list, sceneDuration)],
+          cameraShots: (prev.cameraShots || []).map((s) => {
+            if (s.id !== clip.id) return s;
+            const clampedStart = Number(
+              Math.max(0, Math.min(sceneDuration - 0.6, newStart)).toFixed(2)
+            );
+            const clampedEnd = Number(
+              Math.min(sceneDuration, Math.max(clampedStart + 0.6, newEnd)).toFixed(2)
+            );
+            return { ...s, start: clampedStart, end: clampedEnd };
+          }),
         };
       }
       if (clip.kind === 'subtitle') {
@@ -3339,6 +3323,13 @@ export default function App() {
                       <Plus className="h-3 w-3" /> Nouveau plan
                     </button>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => addCameraShotAtPlayhead('custom')}
+                    className="w-full rounded border border-indigo-400/50 bg-indigo-500/20 hover:bg-indigo-500/30 py-1.5 text-[11px] font-semibold text-indigo-100 cursor-pointer"
+                  >
+                    + Plan depuis l’angle actuel
+                  </button>
                   <div className="grid grid-cols-2 gap-1">
                     {CAMERA_SHOT_TYPES.slice(0, 6).map((st) => (
                       <button
@@ -4762,6 +4753,66 @@ export default function App() {
                 }
                 className="w-full rounded border border-white/12 bg-black/35 px-2 py-1.5 text-white"
               />
+              <div className="grid grid-cols-2 gap-1.5">
+                <div>
+                  <label className="mb-0.5 block text-[10px] text-white/55">Début (s)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={Math.max(0, Number((selShot.end - 0.6).toFixed(2)))}
+                    step={0.1}
+                    value={selShot.start}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      if (!Number.isFinite(v)) return;
+                      commitProject((p) => ({
+                        ...p,
+                        cameraShots: (p.cameraShots || []).map((s) =>
+                          s.id === selShot.id
+                            ? {
+                                ...s,
+                                start: Number(
+                                  Math.max(0, Math.min(s.end - 0.6, v)).toFixed(2)
+                                ),
+                              }
+                            : s
+                        ),
+                      }), false);
+                    }}
+                    className="w-full rounded border border-white/12 bg-black/35 px-2 py-1 text-[11px] font-mono text-white"
+                  />
+                </div>
+                <div>
+                  <label className="mb-0.5 block text-[10px] text-white/55">
+                    Fin (s) · {(selShot.end - selShot.start).toFixed(1)}s
+                  </label>
+                  <input
+                    type="number"
+                    min={Number((selShot.start + 0.6).toFixed(2))}
+                    max={Number(sceneDuration.toFixed(2))}
+                    step={0.1}
+                    value={selShot.end}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      if (!Number.isFinite(v)) return;
+                      commitProject((p) => ({
+                        ...p,
+                        cameraShots: (p.cameraShots || []).map((s) =>
+                          s.id === selShot.id
+                            ? {
+                                ...s,
+                                end: Number(
+                                  Math.min(sceneDuration, Math.max(s.start + 0.6, v)).toFixed(2)
+                                ),
+                              }
+                            : s
+                        ),
+                      }), false);
+                    }}
+                    className="w-full rounded border border-white/12 bg-black/35 px-2 py-1 text-[11px] font-mono text-white"
+                  />
+                </div>
+              </div>
               <div>
                 <label className="mb-1 block text-[10px] text-white/55">Type de plan</label>
                 <div className="grid grid-cols-2 gap-1">
@@ -4770,14 +4821,57 @@ export default function App() {
                       key={st.id}
                       type="button"
                       onClick={() =>
-                        commitProject((p) => ({
-                          ...p,
-                          cameraShots: (p.cameraShots || []).map((s) =>
-                            s.id === selShot.id
-                              ? { ...s, type: st.id, fov: st.defaultFov }
-                              : s
-                          ),
-                        }))
+                        commitProject((p) => {
+                          const visibleChars = activeScene
+                            ? p.characters.filter((c) => getSceneCharState(activeScene, c).visible)
+                            : p.characters;
+                          const fallbackPrimary =
+                            (selectedId && visibleChars.some((c) => c.id === selectedId)
+                              ? selectedId
+                              : undefined) ??
+                            visibleChars[0]?.id ??
+                            p.characters[0]?.id;
+                          return {
+                            ...p,
+                            cameraShots: (p.cameraShots || []).map((s) => {
+                              if (s.id !== selShot.id) return s;
+                              const nextPrimary = s.targetCharId || fallbackPrimary;
+                              const nextSecondary =
+                                s.secondaryCharId && s.secondaryCharId !== nextPrimary
+                                  ? s.secondaryCharId
+                                  : visibleChars.find((c) => c.id !== nextPrimary)?.id ??
+                                    p.characters.find((c) => c.id !== nextPrimary)?.id;
+                              const nextTargetMode: CameraShot['targetMode'] =
+                                st.id === 'over_shoulder'
+                                  ? 'character'
+                                  : st.id === 'two_shot'
+                                  ? 'duo'
+                                  : st.id === 'closeup' ||
+                                    st.id === 'extreme_closeup' ||
+                                    st.id === 'medium' ||
+                                    st.id === 'american'
+                                  ? s.targetMode === 'fixed'
+                                    ? 'character'
+                                    : s.targetMode
+                                  : s.targetMode;
+                              return {
+                                ...s,
+                                type: st.id,
+                                fov: st.defaultFov,
+                                targetMode: nextTargetMode,
+                                targetCharId: nextPrimary,
+                                secondaryCharId:
+                                  st.id === 'over_shoulder' || st.id === 'two_shot'
+                                    ? nextSecondary
+                                    : s.secondaryCharId,
+                                shoulderSide:
+                                  st.id === 'over_shoulder'
+                                    ? s.shoulderSide ?? 'right'
+                                    : s.shoulderSide,
+                              };
+                            }),
+                          };
+                        })
                       }
                       className={`rounded border px-1.5 py-1 text-[10px] cursor-pointer truncate ${
                         selShot.type === st.id
@@ -4804,18 +4898,36 @@ export default function App() {
                       key={tm.id}
                       type="button"
                       onClick={() =>
-                        commitProject((p) => ({
-                          ...p,
-                          cameraShots: (p.cameraShots || []).map((s) =>
-                            s.id === selShot.id
-                              ? {
-                                  ...s,
-                                  targetMode: tm.id,
-                                  targetCharId: s.targetCharId || selectedId || p.characters[0]?.id,
-                                }
-                              : s
-                          ),
-                        }))
+                        commitProject((p) => {
+                          const visibleChars = activeScene
+                            ? p.characters.filter((c) => getSceneCharState(activeScene, c).visible)
+                            : p.characters;
+                          return {
+                            ...p,
+                            cameraShots: (p.cameraShots || []).map((s) => {
+                              if (s.id !== selShot.id) return s;
+                              const nextPrimary =
+                                s.targetCharId ||
+                                selectedId ||
+                                visibleChars[0]?.id ||
+                                p.characters[0]?.id;
+                              const nextSecondary =
+                                s.secondaryCharId && s.secondaryCharId !== nextPrimary
+                                  ? s.secondaryCharId
+                                  : visibleChars.find((c) => c.id !== nextPrimary)?.id ??
+                                    p.characters.find((c) => c.id !== nextPrimary)?.id;
+                              return {
+                                ...s,
+                                targetMode: tm.id,
+                                targetCharId: nextPrimary,
+                                secondaryCharId:
+                                  tm.id === 'duo' || s.type === 'over_shoulder'
+                                    ? nextSecondary
+                                    : s.secondaryCharId,
+                              };
+                            }),
+                          };
+                        })
                       }
                       className={`rounded border py-1 text-[10px] cursor-pointer ${
                         selShot.targetMode === tm.id
@@ -4831,14 +4943,20 @@ export default function App() {
               {selShot.targetMode !== 'fixed' && (
                 <div className="grid grid-cols-1 gap-2">
                   <div>
-                    <label className="mb-0.5 block text-[10px] text-white/55">Sujet principal</label>
+                    <label className="mb-0.5 block text-[10px] text-white/55">
+                      {selShot.type === 'over_shoulder'
+                        ? 'Épaule de (premier plan)'
+                        : 'Sujet principal'}
+                    </label>
                     <select
                       value={selShot.targetCharId || ''}
                       onChange={(e) =>
                         commitProject((p) => ({
                           ...p,
                           cameraShots: (p.cameraShots || []).map((s) =>
-                            s.id === selShot.id ? { ...s, targetCharId: e.target.value || undefined } : s
+                            s.id === selShot.id
+                              ? { ...s, targetCharId: e.target.value || undefined }
+                              : s
                           ),
                         }), false)
                       }
@@ -4851,7 +4969,11 @@ export default function App() {
                   </div>
                   {(selShot.targetMode === 'duo' || selShot.type === 'over_shoulder') && (
                     <div>
-                      <label className="mb-0.5 block text-[10px] text-white/55">Second sujet</label>
+                      <label className="mb-0.5 block text-[10px] text-white/55">
+                        {selShot.type === 'over_shoulder'
+                          ? 'Regarde vers (sujet)'
+                          : 'Second sujet'}
+                      </label>
                       <select
                         value={selShot.secondaryCharId || ''}
                         onChange={(e) =>
@@ -4866,12 +4988,81 @@ export default function App() {
                         }
                         className="w-full rounded border border-white/12 bg-[#1A1E28] px-2 py-1 text-[11px] text-white"
                       >
-                        <option value="">Automatique</option>
-                        {project.characters.map((c) => (
-                          <option key={c.id} value={c.id}>{c.name}</option>
-                        ))}
+                        <option value="">Automatique (autre acteur visible)</option>
+                        {project.characters
+                          .filter((c) => c.id !== selShot.targetCharId)
+                          .map((c) => (
+                            <option key={c.id} value={c.id}>{c.name}</option>
+                          ))}
                       </select>
                     </div>
+                  )}
+                  {selShot.type === 'over_shoulder' && (
+                    <>
+                      <div>
+                        <label className="mb-1 block text-[10px] text-white/55">
+                          Côté de l’épaule
+                        </label>
+                        <div className="grid grid-cols-2 gap-1">
+                          {(
+                            [
+                              { id: 'left', label: 'Épaule gauche' },
+                              { id: 'right', label: 'Épaule droite' },
+                            ] as const
+                          ).map((side) => (
+                            <button
+                              key={side.id}
+                              type="button"
+                              onClick={() =>
+                                commitProject((p) => ({
+                                  ...p,
+                                  cameraShots: (p.cameraShots || []).map((s) =>
+                                    s.id === selShot.id ? { ...s, shoulderSide: side.id } : s
+                                  ),
+                                }))
+                              }
+                              className={`rounded border py-1 text-[10px] cursor-pointer ${
+                                (selShot.shoulderSide ?? 'right') === side.id
+                                  ? 'border-sky-400 bg-sky-500/25 text-sky-100'
+                                  : 'border-white/10 bg-white/[0.03] text-white/70'
+                              }`}
+                            >
+                              {side.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          commitProject((p) => ({
+                            ...p,
+                            cameraShots: (p.cameraShots || []).map((s) => {
+                              if (s.id !== selShot.id) return s;
+                              const visibleChars = activeScene
+                                ? p.characters.filter(
+                                    (c) => getSceneCharState(activeScene, c).visible
+                                  )
+                                : p.characters;
+                              const curPrimary = s.targetCharId || visibleChars[0]?.id;
+                              const curSecondary =
+                                s.secondaryCharId ||
+                                visibleChars.find((c) => c.id !== curPrimary)?.id;
+                              if (!curPrimary || !curSecondary) return s;
+                              return {
+                                ...s,
+                                targetCharId: curSecondary,
+                                secondaryCharId: curPrimary,
+                                shoulderSide: (s.shoulderSide ?? 'right') === 'right' ? 'left' : 'right',
+                              };
+                            }),
+                          }))
+                        }
+                        className="w-full rounded border border-sky-400/35 bg-sky-500/15 hover:bg-sky-500/25 py-1.5 text-[10px] font-semibold text-sky-100 cursor-pointer"
+                      >
+                        Inverser champ / contre-champ
+                      </button>
+                    </>
                   )}
                 </div>
               )}
@@ -5738,7 +5929,7 @@ export default function App() {
         onTestTransition={handleTestTransition}
         onAddScene={addSceneAtPlayhead}
         onAddSceneFromPrevEnd={addSceneFromPreviousEnd}
-        onAddCameraShot={() => addCameraShotAtPlayhead('medium')}
+        onAddCameraShot={() => addCameraShotAtPlayhead('custom')}
         onAddCameraKey={addCameraKeyframeAtPlayhead}
         onAddActionClip={addActionClipAtPlayhead}
         onAddSubtitle={addSubtitleAtPlayhead}

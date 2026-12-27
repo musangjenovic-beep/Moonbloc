@@ -140,8 +140,21 @@ export function createShotFromPreset(
   position: [number, number, number],
   target: [number, number, number],
   fov: number,
-  targetCharId?: string
+  targetCharId?: string,
+  secondaryCharId?: string
 ): CameraShot {
+  const needsCharacter =
+    type === 'closeup' ||
+    type === 'extreme_closeup' ||
+    type === 'medium' ||
+    type === 'american' ||
+    type === 'over_shoulder';
+  const targetMode: CameraShot['targetMode'] =
+    type === 'two_shot' && targetCharId
+      ? 'duo'
+      : needsCharacter && targetCharId
+      ? 'character'
+      : 'fixed';
   return {
     id: `shot-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
     sceneId,
@@ -149,8 +162,11 @@ export function createShotFromPreset(
     type,
     start: Number(start.toFixed(2)),
     end: Number(end.toFixed(2)),
-    targetMode: targetCharId && (type === 'closeup' || type === 'extreme_closeup' || type === 'medium') ? 'character' : 'fixed',
+    targetMode,
     targetCharId,
+    secondaryCharId:
+      type === 'over_shoulder' || type === 'two_shot' ? secondaryCharId : undefined,
+    shoulderSide: type === 'over_shoulder' ? 'right' : undefined,
     move: type === 'closeup' || type === 'medium' ? 'push_in' : 'static',
     moveIntensity: 0.65,
     easing: 'ease_in_out',

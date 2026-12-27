@@ -339,6 +339,7 @@ export interface CameraShot {
   targetMode: 'fixed' | 'character' | 'duo';
   targetCharId?: string;
   secondaryCharId?: string;
+  shoulderSide?: 'left' | 'right';
   move: CameraMoveType;
   moveIntensity?: number; // 0.2 .. 1.5
   easing?: 'linear' | 'ease_in_out' | 'snappy';

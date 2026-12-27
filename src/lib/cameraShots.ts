@@ -77,15 +77,57 @@ export function evaluateCameraShot(
   let tgt: [number, number, number] = [...shot.target];
   let fov = shot.fov || 42;
 
-  // Dynamic character / duo framing
-  const primary = shot.targetCharId
-    ? actors.find((a) => a.id === shot.targetCharId && a.visible)
-    : undefined;
-  const secondary = shot.secondaryCharId
-    ? actors.find((a) => a.id === shot.secondaryCharId && a.visible)
-    : actors.find((a) => a.id !== primary?.id && a.visible);
+  // Dynamic character / duo / over-the-shoulder framing
+  const visibleActors = actors.filter((a) => a.visible);
+  const primary =
+    (shot.targetCharId ? visibleActors.find((a) => a.id === shot.targetCharId) : undefined) ??
+    (shot.type === 'over_shoulder' && shot.targetMode !== 'fixed' ? visibleActors[0] : undefined);
+  const secondary =
+    (shot.secondaryCharId
+      ? visibleActors.find((a) => a.id === shot.secondaryCharId && a.id !== primary?.id)
+      : undefined) ?? visibleActors.find((a) => a.id !== primary?.id);
 
-  if (shot.targetMode === 'character' && primary) {
+  if (shot.type === 'over_shoulder' && shot.targetMode !== 'fixed' && primary) {
+    const sideSign = shot.shoulderSide === 'left' ? -1 : 1;
+    if (secondary) {
+      tgt = [secondary.x, 1.82 * secondary.scale, secondary.z];
+      const dx = secondary.x - primary.x;
+      const dz = secondary.z - primary.z;
+      const len = Math.max(0.5, Math.hypot(dx, dz));
+      const nx = dx / len;
+      const nz = dz / len;
+      // Right vector relative to line from primary -> secondary
+      const rightX = -nz;
+      const rightZ = nx;
+      const behind = 1.65 * aspectDistMult;
+      const offset = 0.78 * sideSign;
+      pos = [
+        primary.x - nx * behind + rightX * offset,
+        Math.max(1.88, 2.05 * primary.scale),
+        primary.z - nz * behind + rightZ * offset,
+      ];
+      fov = format === '9:16' ? 40 : 36;
+    } else {
+      // Single visible actor fallback: stand behind their chosen shoulder looking forward
+      const facingX = Math.sin(primary.rotationY);
+      const facingZ = Math.cos(primary.rotationY);
+      const rightX = -facingZ;
+      const rightZ = facingX;
+      const behind = 1.75 * aspectDistMult;
+      const offset = 0.75 * sideSign;
+      pos = [
+        primary.x - facingX * behind + rightX * offset,
+        Math.max(1.88, 2.05 * primary.scale),
+        primary.z - facingZ * behind + rightZ * offset,
+      ];
+      tgt = [
+        primary.x + facingX * 4.2,
+        1.75 * primary.scale,
+        primary.z + facingZ * 4.2,
+      ];
+      fov = format === '9:16' ? 44 : 40;
+    }
+  } else if (shot.targetMode === 'character' && primary) {
     const headY = 1.95 * primary.scale;
     const facingX = Math.sin(primary.rotationY);
     const facingZ = Math.cos(primary.rotationY);
@@ -122,15 +164,6 @@ export function evaluateCameraShot(
       const d = 5.4 * aspectDistMult;
       pos = [primary.x + facingX * d * 0.8 + sideX * 1.1, 4.9, primary.z + facingZ * d * 0.8 + sideZ * 1.1];
       fov = 45;
-    } else if (shot.type === 'over_shoulder' && secondary) {
-      tgt = [secondary.x, 1.82 * secondary.scale, secondary.z];
-      const dx = secondary.x - primary.x;
-      const dz = secondary.z - primary.z;
-      const len = Math.max(0.5, Math.hypot(dx, dz));
-      const nx = dx / len;
-      const nz = dz / len;
-      pos = [primary.x - nx * 1.65 - nz * 0.75, 2.15, primary.z - nz * 1.65 + nx * 0.75];
-      fov = 37;
     }
   } else if (shot.targetMode === 'duo' && primary && secondary) {
     const mx = (primary.x + secondary.x) / 2;

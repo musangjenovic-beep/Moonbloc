@@ -1106,17 +1106,33 @@ export function TimelinePro({
                         Ajoutez un plan caméra via + pour découper la scène en cadrages
                       </div>
                     )}
-                    {shots.map((shot, idx) => {
+                    {shots.map((shot) => {
                       const clipRef: TimelineClipRef = { kind: 'shot', id: shot.id };
                       const sel = isSelected(clipRef);
                       const typeMeta = CAMERA_SHOT_TYPES.find((t) => t.id === shot.type);
                       const moveMeta = CAMERA_MOVE_OPTIONS.find((m) => m.id === shot.move);
                       const tint = typeMeta?.color ?? '#6366f1';
+                      const primaryName = shot.targetCharId
+                        ? project.characters.find((c) => c.id === shot.targetCharId)?.name
+                        : undefined;
+                      const secondaryName = shot.secondaryCharId
+                        ? project.characters.find((c) => c.id === shot.secondaryCharId)?.name
+                        : undefined;
+                      const subjectHint =
+                        shot.targetMode === 'fixed'
+                          ? ''
+                          : shot.type === 'over_shoulder' && primaryName
+                          ? secondaryName
+                            ? `${primaryName} → ${secondaryName}`
+                            : primaryName
+                          : primaryName ?? '';
+                      const shotSpan = Math.max(0, shot.end - shot.start);
                       return (
                         <div
                           key={shot.id}
                           role="button"
                           tabIndex={0}
+                          title={`${shot.label}${subjectHint ? ` (${subjectHint})` : ''} · ${shotSpan.toFixed(1)}s`}
                           onPointerDown={(e) => startClipDrag(e, clipRef, shot.start)}
                           onPointerMove={handleClipDragMove}
                           onPointerUp={endClipDrag}
@@ -1127,35 +1143,37 @@ export function TimelinePro({
                             backgroundColor: `${tint}55`,
                             borderColor: `${tint}AA`,
                           }}
-                          className={`group absolute top-1 bottom-1 flex items-center justify-between gap-1 overflow-hidden rounded-[3px] border px-2 text-[10px] font-semibold text-white cursor-grab active:cursor-grabbing ${
+                          className={`group absolute top-1 bottom-1 flex items-center justify-between gap-1 overflow-hidden rounded-[3px] border px-2.5 text-[10px] font-semibold text-white cursor-grab active:cursor-grabbing ${
                             sel ? 'ring-2 ring-white z-10' : ''
                           }`}
                         >
-                          {idx > 0 && (
-                            <div
-                              title="Glisser pour ajuster la coupe"
-                              onPointerDown={(e) => startClipResize(e, clipRef, 'left', shot.start, shot.end)}
-                              onPointerMove={handleClipResizeMove}
-                              onPointerUp={endClipResize}
-                              onPointerCancel={endClipResize}
-                              className="absolute left-0 top-0 bottom-0 w-2 cursor-ew-resize flex items-center justify-center hover:bg-white/25"
-                            >
-                              <span className="h-3 w-0.5 rounded bg-white/40 group-hover:bg-white" />
-                            </div>
-                          )}
-                          <span className="truncate pointer-events-none">{shot.label}</span>
-                          {shot.move !== 'static' && (
-                            <span className="hidden sm:inline shrink-0 font-mono text-[8.5px] text-white/75 pointer-events-none">
-                              {moveMeta?.label.split(' ')[0]}
-                            </span>
-                          )}
+                          <div
+                            title="Glisser pour ajuster le début du plan"
+                            onPointerDown={(e) => startClipResize(e, clipRef, 'left', shot.start, shot.end)}
+                            onPointerMove={handleClipResizeMove}
+                            onPointerUp={endClipResize}
+                            onPointerCancel={endClipResize}
+                            className="absolute left-0 top-0 bottom-0 w-2.5 cursor-ew-resize flex items-center justify-center hover:bg-white/25"
+                          >
+                            <span className="h-3 w-0.5 rounded bg-white/40 group-hover:bg-white" />
+                          </div>
+                          <span className="truncate pointer-events-none">
+                            {shot.label}
+                            {subjectHint ? (
+                              <span className="ml-1 font-normal text-white/75">· {subjectHint}</span>
+                            ) : null}
+                          </span>
+                          <span className="hidden sm:inline shrink-0 font-mono text-[8.5px] text-white/75 pointer-events-none">
+                            {shot.move !== 'static' ? `${moveMeta?.label.split(' ')[0]} · ` : ''}
+                            {shotSpan.toFixed(1)}s
+                          </span>
                           <div
                             title="Glisser pour ajuster la durée du plan"
                             onPointerDown={(e) => startClipResize(e, clipRef, 'right', shot.start, shot.end)}
                             onPointerMove={handleClipResizeMove}
                             onPointerUp={endClipResize}
                             onPointerCancel={endClipResize}
-                            className="absolute right-0 top-0 bottom-0 w-2 cursor-ew-resize flex items-center justify-center hover:bg-white/25"
+                            className="absolute right-0 top-0 bottom-0 w-2.5 cursor-ew-resize flex items-center justify-center hover:bg-white/25"
                           >
                             <span className="h-3 w-0.5 rounded bg-white/40 group-hover:bg-white" />
                           </div>
