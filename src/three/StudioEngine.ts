@@ -191,7 +191,7 @@ export class StudioEngine {
   private petalMesh: THREE.InstancedMesh;
   private petalPositions: { x: number; y: number; z: number; vx: number; p: number }[] = [];
 
-  private audio = new StudioAudio();
+  private audio: StudioAudio;
   private project: StudioProject;
   private selectedId: string | null = null;
   private selectedObjectId: string | null = null;
@@ -241,10 +241,16 @@ export class StudioEngine {
   private onContextLostBound: (e: Event) => void;
   private onContextRestoredBound: () => void;
 
-  constructor(container: HTMLElement, initialProject: StudioProject, callbacks: EngineCallbacks) {
+  constructor(
+    container: HTMLElement,
+    initialProject: StudioProject,
+    callbacks: EngineCallbacks,
+    ownerId: string
+  ) {
     this.container = container;
     this.project = initialProject;
     this.callbacks = callbacks;
+    this.audio = new StudioAudio(ownerId);
     this.isSoftwareGl = detectSoftwareGl();
 
     this.renderer = new THREE.WebGLRenderer({

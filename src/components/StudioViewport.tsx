@@ -11,6 +11,7 @@ import type {
 } from '../types/studio';
 
 interface StudioViewportProps {
+  ownerId: string;
   project: StudioProject;
   currentTime: number;
   selectedId: string | null;
@@ -26,6 +27,7 @@ interface StudioViewportProps {
 }
 
 export function StudioViewport({
+  ownerId,
   project,
   currentTime,
   selectedId,
@@ -66,7 +68,7 @@ export function StudioViewport({
       onExportProgress: (p) => callbacksRef.current.onExportProgress?.(p),
       onExportComplete: (b, f) => callbacksRef.current.onExportComplete?.(b, f),
       onExportError: (m) => callbacksRef.current.onExportError?.(m),
-    });
+    }, ownerId);
 
     engineRef.current = engine;
     onEngineReady(engine);
@@ -82,7 +84,7 @@ export function StudioViewport({
       engineRef.current = null;
       onEngineReady(null);
     };
-  }, [onEngineReady]);
+  }, [onEngineReady, ownerId]);
 
   useEffect(() => {
     engineRef.current?.syncProject(project);

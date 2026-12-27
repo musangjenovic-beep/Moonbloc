@@ -93,6 +93,7 @@ import {
   resolveEffectiveVisualSettings,
 } from './lib/projectHelpers';
 import {
+  LOCAL_OWNER_ID,
   deleteProject,
   deleteSavedAsset,
   deleteSavedCharacter,
@@ -146,8 +147,7 @@ import type {
 } from './types/studio';
 
 const MAX_VIDEO_DURATION = 65;
-const AUTH_ENABLED = false;
-const LOCAL_OWNER_ID = 'local-guest';
+const AUTH_ENABLED = import.meta.env.VITE_AUTH_ENABLED === 'true';
 const DEFAULT_SCENE_CAMERA: CameraSnapshot = {
   position: [0.3, 3, 14.5],
   target: [0, 1.85, -4],
@@ -676,6 +676,21 @@ export default function App() {
     toastTimerRef.current = window.setTimeout(() => setToast(null), 2600);
   }, []);
 
+  const persistLibraryRecord = async (
+    operation: () => Promise<void>,
+    failureMessage: string
+  ): Promise<boolean> => {
+    try {
+      await operation();
+      return true;
+    } catch (error) {
+      setSyncStatus('error');
+      setSyncError(error instanceof Error ? error.message : failureMessage);
+      notify(failureMessage);
+      return false;
+    }
+  };
+
   useEffect(() => {
     if (!AUTH_ENABLED) {
       setAuthReady(true);
@@ -846,9 +861,9 @@ export default function App() {
           }
         }
         projs = projs.map((p) => hydrateProject(p));
-        const chars = await listSavedCharacters();
-        const assets = await listSavedAssets();
-        const texs = await listSavedTextures();
+        const chars = await listSavedCharacters(ownerId);
+        const assets = await listSavedAssets(ownerId);
+        const texs = await listSavedTextures(ownerId);
         if (!active) return;
         setProjects(projs);
         setProject(projs[0]);
@@ -918,15 +933,23 @@ export default function App() {
   // Preload media blobs into engine audio cache when opening a project
   const preloadProjectMedia = useCallback(async (proj: StudioProject) => {
     const engine = engineRef.current;
-    if (!engine) return;
+    if (!engine || !activeOwnerId) return;
     const ids = Array.from(new Set(proj.audioClips.map((c) => c.mediaId).filter(Boolean) as string[]));
     for (const id of ids) {
-      const rec = await getMediaBlob(id).catch(() => undefined);
-      if (rec?.blob) {
-        await engine.preloadMediaBlob(id, rec.blob).catch(() => undefined);
+      try {
+        const rec = await getMediaBlob(id, activeOwnerId);
+        if (!rec) {
+          notify(`Le média audio « ${id} » est absent de cette bibliothèque locale.`);
+          continue;
+        }
+        await engine.preloadMediaBlob(id, rec.blob);
+      } catch (error) {
+        setSyncStatus('error');
+        setSyncError(error instanceof Error ? error.message : 'Le média audio n’a pas pu être chargé.');
+        notify(`Le média audio « ${id} » n’a pas pu être chargé.`);
       }
     }
-  }, []);
+  }, [activeOwnerId, notify]);
 
   const handleEngineReady = useCallback(
     (engine: StudioEngine | null) => {
@@ -1425,7 +1448,15 @@ export default function App() {
       savedAt: Date.now(),
       config: JSON.parse(JSON.stringify(ch)),
     };
-    await saveCharacterToLibrary(rec).catch(() => undefined);
+    if (!activeOwnerId) return;
+    if (
+      !(await persistLibraryRecord(
+        () => saveCharacterToLibrary(rec, activeOwnerId),
+        'Le personnage n’a pas pu être enregistré.'
+      ))
+    ) {
+      return;
+    }
     setSavedCharacters((prev) => [rec, ...prev]);
     notify(`${ch.name} enregistré dans votre bibliothèque.`);
   };
@@ -1452,12 +1483,28 @@ export default function App() {
   };
 
   const handleDeleteSavedChar = async (id: string) => {
-    await deleteSavedCharacter(id).catch(() => undefined);
+    if (!activeOwnerId) return;
+    if (
+      !(await persistLibraryRecord(
+        () => deleteSavedCharacter(id, activeOwnerId),
+        'Le personnage n’a pas pu être supprimé.'
+      ))
+    ) {
+      return;
+    }
     setSavedCharacters((prev) => prev.filter((c) => c.id !== id));
   };
 
   const handleSaveCharacterRecord = async (record: SavedCharacterRecord) => {
-    await saveCharacterToLibrary(record).catch(() => undefined);
+    if (!activeOwnerId) return;
+    if (
+      !(await persistLibraryRecord(
+        () => saveCharacterToLibrary(record, activeOwnerId),
+        'Le personnage n’a pas pu être enregistré.'
+      ))
+    ) {
+      return;
+    }
     setSavedCharacters((prev) => {
       const exists = prev.some((c) => c.id === record.id);
       return exists ? prev.map((c) => (c.id === record.id ? record : c)) : [record, ...prev];
@@ -1465,7 +1512,15 @@ export default function App() {
   };
 
   const handleSaveAssetRecord = async (record: SavedAssetRecord) => {
-    await saveAssetToLibrary(record).catch(() => undefined);
+    if (!activeOwnerId) return;
+    if (
+      !(await persistLibraryRecord(
+        () => saveAssetToLibrary(record, activeOwnerId),
+        'La ressource n’a pas pu être enregistrée.'
+      ))
+    ) {
+      return;
+    }
     setSavedAssets((prev) => {
       const exists = prev.some((a) => a.id === record.id);
       return exists ? prev.map((a) => (a.id === record.id ? record : a)) : [record, ...prev];
@@ -1473,7 +1528,15 @@ export default function App() {
   };
 
   const handleDeleteSavedAsset = async (id: string) => {
-    await deleteSavedAsset(id).catch(() => undefined);
+    if (!activeOwnerId) return;
+    if (
+      !(await persistLibraryRecord(
+        () => deleteSavedAsset(id, activeOwnerId),
+        'La ressource n’a pas pu être supprimée.'
+      ))
+    ) {
+      return;
+    }
     setSavedAssets((prev) => prev.filter((a) => a.id !== id));
   };
 
@@ -1495,13 +1558,29 @@ export default function App() {
       dataUrl,
       primaryColor,
     };
-    await saveTextureToLibrary(rec).catch(() => undefined);
+    if (!activeOwnerId) return;
+    if (
+      !(await persistLibraryRecord(
+        () => saveTextureToLibrary(rec, activeOwnerId),
+        'La texture n’a pas pu être enregistrée.'
+      ))
+    ) {
+      return;
+    }
     setSavedTextures((prev) => [rec, ...prev]);
     notify(`Texture « ${name} » enregistrée.`);
   };
 
   const handleDeleteSavedTexture = async (id: string) => {
-    await deleteSavedTexture(id).catch(() => undefined);
+    if (!activeOwnerId) return;
+    if (
+      !(await persistLibraryRecord(
+        () => deleteSavedTexture(id, activeOwnerId),
+        'La texture n’a pas pu être supprimée.'
+      ))
+    ) {
+      return;
+    }
     setSavedTextures((prev) => prev.filter((t) => t.id !== id));
   };
 
@@ -1512,17 +1591,25 @@ export default function App() {
     scope: 'scene' | 'global' = kind === 'music' ? 'global' : 'scene',
     speakerId?: string
   ) => {
+    if (!activeOwnerId) return;
     const mediaId = `med-${Date.now()}`;
     const dur = await measureAudioDuration(file);
-    await saveMediaBlob({
+    if (
+      !(await persistLibraryRecord(
+        () => saveMediaBlob({
       id: mediaId,
       name: file.name,
       mimeType: file.type || 'audio/mpeg',
       duration: dur,
       blob: file,
       savedAt: Date.now(),
-    }).catch(() => undefined);
-    await engineRef.current?.preloadMediaBlob(mediaId, file).catch(() => undefined);
+        }, activeOwnerId),
+        'Le fichier audio n’a pas pu être enregistré localement.'
+      ))
+    ) {
+      return;
+    }
+    await engineRef.current?.preloadMediaBlob(mediaId, file);
 
     const isGlobal = kind === 'music' && scope === 'global';
     const maxDur = isGlobal ? project.duration : sceneDuration;
@@ -1564,16 +1651,24 @@ export default function App() {
     startAt: number,
     speakerId?: string
   ) => {
+    if (!activeOwnerId) return;
     const mediaId = `vo-${Date.now()}`;
-    await saveMediaBlob({
+    if (
+      !(await persistLibraryRecord(
+        () => saveMediaBlob({
       id: mediaId,
       name: 'Voix off micro',
       mimeType: blob.type || 'audio/webm',
       duration: dur,
       blob,
       savedAt: Date.now(),
-    }).catch(() => undefined);
-    await engineRef.current?.preloadMediaBlob(mediaId, blob).catch(() => undefined);
+        }, activeOwnerId),
+        'La voix off n’a pas pu être enregistrée localement.'
+      ))
+    ) {
+      return;
+    }
+    await engineRef.current?.preloadMediaBlob(mediaId, blob);
 
     const start = Number(Math.max(0, Math.min(sceneDuration - 0.5, startAt)).toFixed(2));
     const end = Number(Math.min(sceneDuration, start + dur).toFixed(2));
@@ -3934,6 +4029,7 @@ export default function App() {
             }
           >
             <StudioViewport
+              ownerId={activeOwnerId ?? LOCAL_OWNER_ID}
               project={project}
               currentTime={currentTime}
               selectedId={selectedId}

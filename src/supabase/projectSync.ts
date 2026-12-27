@@ -6,18 +6,13 @@ import {
   saveProject,
 } from '../db/indexedDb';
 import type { StudioProject } from '../types/studio';
-import { supabaseClient } from '../lib/supabase';
+import { requestBackend } from '../lib/backendApi';
 
 interface CloudProjectRow {
   project_id: string;
   payload: unknown;
   updated_at: string;
   deleted_at: string | null;
-}
-
-function getClient() {
-  if (!supabaseClient) throw new Error('Supabase n’est pas configuré.');
-  return supabaseClient;
 }
 
 function parseProject(row: CloudProjectRow): StudioProject {
@@ -32,25 +27,45 @@ function parseProject(row: CloudProjectRow): StudioProject {
   return row.payload as StudioProject;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function parseCloudProjects(value: unknown): CloudProjectRow[] {
+  if (!isRecord(value) || !Array.isArray(value.projects)) {
+    throw new Error('La réponse du backend pour les projets est invalide.');
+  }
+
+  return value.projects.map((row): CloudProjectRow => {
+    if (
+      !isRecord(row) ||
+      typeof row.project_id !== 'string' ||
+      typeof row.updated_at !== 'string' ||
+      !(row.deleted_at === null || typeof row.deleted_at === 'string')
+    ) {
+      throw new Error('Une entrée de projet distante est invalide.');
+    }
+    const cloudRow: CloudProjectRow = {
+      project_id: row.project_id,
+      payload: row.payload,
+      updated_at: row.updated_at,
+      deleted_at: row.deleted_at,
+    };
+    parseProject(cloudRow);
+    return cloudRow;
+  });
+}
+
 async function upsertCloudProject(
   ownerId: string,
   project: StudioProject,
   deletedAt: number | null = null,
   updatedAt = project.updatedAt || Date.now()
 ) {
-  const { error } = await getClient()
-    .from('studio_projects')
-    .upsert(
-      {
-        owner_id: ownerId,
-        project_id: project.id,
-        payload: project,
-        updated_at: new Date(updatedAt).toISOString(),
-        deleted_at: deletedAt === null ? null : new Date(deletedAt).toISOString(),
-      },
-      { onConflict: 'owner_id,project_id' }
-    );
-  if (error) throw error;
+  await requestBackend(ownerId, `/projects/${encodeURIComponent(project.id)}`, {
+    method: 'PUT',
+    body: JSON.stringify({ project, updatedAt, deletedAt }),
+  });
 }
 
 export async function pushProjectToCloud(ownerId: string, project: StudioProject) {
@@ -58,18 +73,11 @@ export async function pushProjectToCloud(ownerId: string, project: StudioProject
 }
 
 export async function syncProjectsWithCloud(ownerId: string): Promise<StudioProject[]> {
-  const client = getClient();
   const [localProjects, localDeletions] = await Promise.all([
     listProjects(ownerId),
     listProjectDeletions(ownerId),
   ]);
-  const { data, error } = await client
-    .from('studio_projects')
-    .select('project_id,payload,updated_at,deleted_at')
-    .eq('owner_id', ownerId);
-  if (error) throw error;
-
-  const remoteRows = (data || []) as CloudProjectRow[];
+  const remoteRows = parseCloudProjects(await requestBackend(ownerId, '/projects'));
   const remoteById = new Map(remoteRows.map((row) => [row.project_id, row]));
   const localById = new Map(localProjects.map((project) => [project.id, project]));
   const deletedLocally = new Set<string>();

@@ -10,6 +10,7 @@ interface ActiveVoiceNode {
 }
 
 export class StudioAudio {
+  private ownerId: string;
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private analyser: AnalyserNode | null = null;
@@ -28,6 +29,10 @@ export class StudioAudio {
   private triggeredSfxIds = new Set<string>();
   private lastSyncTime = -1;
   private synthEnergy = 0;
+
+  constructor(ownerId: string) {
+    this.ownerId = ownerId;
+  }
 
   private ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
@@ -75,12 +80,13 @@ export class StudioAudio {
     if (this.bufferCache.has(mediaId) || this.loadingMedia.has(mediaId)) return;
     this.loadingMedia.add(mediaId);
     try {
-      const rec = await getMediaBlob(mediaId);
-      if (rec) {
-        await this.decodeAndCacheBlob(mediaId, rec.blob);
+      const rec = await getMediaBlob(mediaId, this.ownerId);
+      if (!rec) {
+        throw new Error(`Média audio « ${mediaId} » introuvable pour cet utilisateur.`);
       }
-    } catch {
-      // ignore missing/corrupt audio clip
+      await this.decodeAndCacheBlob(mediaId, rec.blob);
+    } catch (error) {
+      console.error(`Chargement du média audio « ${mediaId} » impossible :`, error);
     } finally {
       this.loadingMedia.delete(mediaId);
     }
