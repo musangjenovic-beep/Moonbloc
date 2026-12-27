@@ -219,6 +219,16 @@ export function AuthPage({ initialError = '' }: AuthPageProps) {
                 .
               </span>
             </p>
+            <p className="mt-4 text-center text-xs text-white/50">
+              <a
+                className="text-amber-200 underline"
+                href={`${import.meta.env.BASE_URL}privacy.html`}
+                target="_blank"
+                rel="noreferrer"
+              >
+                Politique de confidentialité
+              </a>
+            </p>
           </>
         )}
       </section>
