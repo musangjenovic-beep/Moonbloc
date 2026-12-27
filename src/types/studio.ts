@@ -282,9 +282,81 @@ export type TransitionType =
   | 'slide_up'
   | 'wipe';
 export type SubtitleStyle = 'tiktok-yellow' | 'white-pop' | 'cyan-glow' | 'banner';
-export type AspectFormat = '9:16' | '16:9';
+export type AspectFormat = '9:16' | '16:9' | '1:1';
 export type VideoFilterPreset = 'none' | 'cinema' | 'warm' | 'cool' | 'retro' | 'bw' | 'vivid';
 export type ExportQuality = '720p' | '1080p';
+export type ExportFps = 24 | 30 | 60;
+export type ExportBitrateQuality = 'standard' | 'high' | 'master';
+
+export type MouthViseme =
+  | 'rest'
+  | 'closed_m'
+  | 'slight'
+  | 'mid'
+  | 'wide_a'
+  | 'round_o'
+  | 'teeth_f'
+  | 'smile_talk'
+  | 'shout';
+
+export interface CharacterVoiceProfile {
+  pitch: number; // 0.6 .. 1.6
+  rate: number; // 0.7 .. 1.4
+  timbre: 'bright' | 'warm' | 'deep' | 'youth';
+}
+
+export type CameraShotType =
+  | 'wide'
+  | 'medium'
+  | 'american'
+  | 'closeup'
+  | 'extreme_closeup'
+  | 'over_shoulder'
+  | 'two_shot'
+  | 'high_angle'
+  | 'low_angle'
+  | 'custom';
+
+export type CameraMoveType =
+  | 'static'
+  | 'push_in'
+  | 'pull_out'
+  | 'pan_left'
+  | 'pan_right'
+  | 'orbit'
+  | 'zoom_in'
+  | 'handheld';
+
+export type CameraShotTransition = 'cut' | 'smooth' | 'fade';
+
+export interface CameraShot {
+  id: string;
+  sceneId: string;
+  label: string;
+  type: CameraShotType;
+  start: number;
+  end: number;
+  targetMode: 'fixed' | 'character' | 'duo';
+  targetCharId?: string;
+  secondaryCharId?: string;
+  move: CameraMoveType;
+  moveIntensity?: number; // 0.2 .. 1.5
+  easing?: 'linear' | 'ease_in_out' | 'snappy';
+  transitionIn: CameraShotTransition;
+  position: [number, number, number];
+  target: [number, number, number];
+  fov: number;
+}
+
+export interface SceneVideoOverrides {
+  filterPreset?: VideoFilterPreset;
+  brightness?: number;
+  contrast?: number;
+  saturation?: number;
+  vignette?: number;
+  bubblesEnabled?: boolean;
+  subtitlesEnabled?: boolean;
+}
 
 export type WorkspaceMode =
   | 'montage'
@@ -334,6 +406,7 @@ export interface CharacterConfig {
   shoeColor: string;
   animation: AnimationType;
   expression: ExpressionType;
+  voiceProfile?: CharacterVoiceProfile;
   actionClips: CharacterActionClip[];
 }
 
@@ -393,17 +466,22 @@ export interface SceneItem {
   carEnabled: boolean;
   crowdEnabled: boolean;
   characterStates?: Record<string, SceneCharacterState>;
+  videoOverrides?: SceneVideoOverrides;
 }
 
 export interface AudioClip {
   id: string;
   sceneId?: string;
+  scope?: 'scene' | 'global';
+  speakerId?: string;
   name: string;
   kind: 'music' | 'voiceover' | 'sfx';
   start: number;
   end: number;
   offset: number;
   volume: number;
+  fadeIn?: number;
+  fadeOut?: number;
   mediaId?: string;
   sfxId?: SfxId;
   color: string;
@@ -430,6 +508,7 @@ export interface StudioProject {
   cameraShakeEnabled: boolean;
   audioEnabled: boolean;
   audioVolume: number;
+  musicDuckingEnabled?: boolean;
   lipSyncEnabled: boolean;
   speechEnabled: boolean;
   bubblesEnabled: boolean;
@@ -442,6 +521,8 @@ export interface StudioProject {
   saturation: number;
   vignette: number;
   exportQuality: ExportQuality;
+  exportFps?: ExportFps;
+  exportBitrateQuality?: ExportBitrateQuality;
   showGuideFrame: boolean;
   scenes: SceneItem[];
   sceneObjects: SceneObject[];
@@ -450,6 +531,7 @@ export interface StudioProject {
   audioClips: AudioClip[];
   vfxClips: VfxClip[];
   cameraKeyframes: CameraKeyframe[];
+  cameraShots?: CameraShot[];
 }
 
 export interface SavedCharacterRecord {
@@ -489,6 +571,7 @@ export interface MediaRecord {
 
 export type TimelineClipRef =
   | { kind: 'scene'; id: string }
+  | { kind: 'shot'; id: string }
   | { kind: 'action'; charId: string; id: string }
   | { kind: 'subtitle'; id: string }
   | { kind: 'audio'; id: string }
@@ -496,9 +579,10 @@ export type TimelineClipRef =
   | { kind: 'camera'; id: string };
 
 export interface ClipboardClip {
-  kind: 'scene' | 'action' | 'subtitle' | 'audio' | 'vfx' | 'camera';
+  kind: 'scene' | 'shot' | 'action' | 'subtitle' | 'audio' | 'vfx' | 'camera';
   payload:
     | SceneItem
+    | CameraShot
     | CharacterActionClip
     | SubtitleItem
     | AudioClip

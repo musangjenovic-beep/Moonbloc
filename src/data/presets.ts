@@ -1,6 +1,7 @@
 import type {
   AnimationCategory,
   AnimationType,
+  AspectFormat,
   BottomStyle,
   CameraPresetOption,
   CharacterConfig,
@@ -773,7 +774,7 @@ export const STORY_TEMPLATES: StoryTemplate[] = [
   },
 ];
 
-export function createNewProjectFromScratch(title: string, format: '9:16' | '16:9', templateId?: string): StudioProject {
+export function createNewProjectFromScratch(title: string, format: AspectFormat, templateId?: string): StudioProject {
   const tpl = STORY_TEMPLATES.find((t) => t.id === templateId)?.project ?? EMPTY_PROJECT;
   const now = Date.now();
   return {

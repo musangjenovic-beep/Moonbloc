@@ -20,6 +20,15 @@ import type {
   VfxClip,
 } from '../types/studio';
 import { buildCssFilter } from '../data/presets';
+import { evaluateCameraShot } from '../lib/cameraShots';
+import { computeMouthViseme } from '../lib/lipSync';
+import {
+  getExportBitrate,
+  getExportDimensionsForFormat,
+  getSceneShots,
+  isGlobalAudioClip,
+  resolveEffectiveVisualSettings,
+} from '../lib/projectHelpers';
 import { StudioAudio } from './audio';
 import { createExtraEnvironment } from './extraScenes';
 import {
@@ -447,8 +456,10 @@ export class StudioEngine {
     const activeScene = this.resolveActiveScene(this.currentTime);
     const cameraConfigSignature = JSON.stringify([
       project.autoCamera,
+      project.format,
       activeScene?.camera,
       project.cameraKeyframes.filter((keyframe) => keyframe.sceneId === activeScene?.id),
+      getSceneShots(project, activeScene?.id),
     ]);
     if (
       !this.modelingMode &&
@@ -908,12 +919,11 @@ export class StudioEngine {
   }
 
   private getExportDimensions(): { w: number; h: number } {
-    const isVertical = this.project.format === '9:16';
-    const want1080 = this.project.exportQuality === '1080p' && !this.isSoftwareGl;
-    if (want1080) {
-      return isVertical ? { w: 1080, h: 1920 } : { w: 1920, h: 1080 };
-    }
-    return isVertical ? { w: 720, h: 1280 } : { w: 1280, h: 720 };
+    return getExportDimensionsForFormat(
+      this.project.format,
+      this.project.exportQuality,
+      this.isSoftwareGl
+    );
   }
 
   private enterExportResolution(w: number, h: number) {
@@ -1018,7 +1028,8 @@ export class StudioEngine {
     // Render WebGL at exact native output resolution so there is zero upscaling blur
     this.enterExportResolution(w, h);
 
-    const fps = is1080 ? 24 : 30;
+    const rawFps = this.project.exportFps ?? (is1080 ? 24 : 30);
+    const fps = this.isSoftwareGl ? Math.min(30, rawFps) : rawFps;
     const stream = canvas.captureStream(fps);
     if (this.project.audioEnabled) {
       const audioTrack = this.audio.getStreamTrack();
@@ -1038,7 +1049,11 @@ export class StudioEngine {
       mimeCandidates.find((m) => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(m)) ||
       'video/webm';
     this.exportExt = mimeType.includes('mp4') ? 'mp4' : 'webm';
-    const videoBitsPerSecond = is1080 ? 8_000_000 : 5_500_000;
+    const videoBitsPerSecond = getExportBitrate(
+      is1080 ? '1080p' : '720p',
+      this.project.exportBitrateQuality ?? 'high',
+      fps
+    );
 
     try {
       this.recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond });
@@ -1117,7 +1132,9 @@ export class StudioEngine {
   }
 
   private computeBubbleProjection(activeSub?: SubtitleItem): BubbleScreenProjection | null {
-    if (this.project.bubblesEnabled === false) return null;
+    const activeScene = this.resolveActiveScene(this.currentTime);
+    const effVisual = resolveEffectiveVisualSettings(this.project, activeScene);
+    if (!effVisual.bubblesEnabled) return null;
     if (!activeSub || !activeSub.showBubble || !activeSub.speakerId || !activeSub.text.trim()) return null;
     const rig = this.characters.get(activeSub.speakerId);
     if (!rig || !rig.root.visible) return null;
@@ -1169,15 +1186,17 @@ export class StudioEngine {
       }
     }
 
-    // Apply visual color filter to exported video frame
-    const cssFilter = buildCssFilter(this.project);
+    // Apply visual color filter to exported video frame (per-scene override or global)
+    const activeSceneForExport = this.resolveActiveScene(this.currentTime);
+    const effVisual = resolveEffectiveVisualSettings(this.project, activeSceneForExport);
+    const cssFilter = buildCssFilter(effVisual);
     ctx.save();
     ctx.filter = cssFilter || 'none';
     ctx.drawImage(src, sx, sy, sw, sh, 0, 0, cw, ch);
     ctx.restore();
 
     // Optional cinema vignette overlay
-    const vig = this.project.vignette ?? 0;
+    const vig = effVisual.vignette;
     if (vig > 0.02) {
       const grad = ctx.createRadialGradient(cw / 2, ch / 2, Math.min(cw, ch) * 0.28, cw / 2, ch / 2, Math.max(cw, ch) * 0.68);
       grad.addColorStop(0, 'rgba(0,0,0,0)');
@@ -1262,8 +1281,8 @@ export class StudioEngine {
       }
     }
 
-    // Draw active subtitle (only if enabled globally)
-    if (this.project.subtitlesEnabled !== false && activeSub && activeSub.text.trim()) {
+    // Draw active subtitle (respecting per-scene override or global)
+    if (effVisual.subtitlesEnabled && activeSub && activeSub.text.trim()) {
       const span = Math.max(0.2, activeSub.end - activeSub.start);
       const frac = Math.min(1, Math.max(0, (subtitleTime - activeSub.start) / span));
       const popScale = 0.85 + 0.15 * Math.min(1, (subtitleTime - activeSub.start) / 0.18);
@@ -1461,20 +1480,60 @@ export class StudioEngine {
     const activeScene = this.resolveActiveScene(time);
     if (!activeScene) return;
     this.cameraSceneId = activeScene.id;
+    const localTime = Math.max(0, time - activeScene.start);
 
+    const sceneShots = getSceneShots(this.project, activeScene.id);
     const sceneKeyframes = this.project.cameraKeyframes.filter(
       (keyframe) => keyframe.sceneId === activeScene.id
     );
     this.cameraConfigSignature = JSON.stringify([
       this.project.autoCamera,
+      this.project.format,
       activeScene.camera,
       sceneKeyframes,
+      sceneShots,
     ]);
-    if (this.project.autoCamera && sceneKeyframes.length > 0) {
-      this.applyCameraKeyframes(time - activeScene.start, instant, sceneKeyframes);
+
+    // Priority 1: First-class Camera Shots (Plans) inside the scene
+    if (this.project.autoCamera && sceneShots.length > 0) {
+      const shot =
+        sceneShots.find((s) => localTime >= s.start && localTime < s.end) ??
+        sceneShots[sceneShots.length - 1];
+      const actorPositions = Array.from(this.characters.values()).map((rig) => ({
+        id: rig.id,
+        x: rig.root.position.x,
+        z: rig.root.position.z,
+        rotationY: rig.root.rotation.y,
+        scale: rig.root.scale.y,
+        visible: rig.root.visible,
+      }));
+      const pose = evaluateCameraShot(shot, localTime, actorPositions, this.project.format);
+      const isSmoothShot = shot.transitionIn === 'smooth' && !instant;
+      _vecA.set(...pose.position);
+      _vecB.set(...pose.target);
+      if (instant || shot.transitionIn === 'cut' || shot.transitionIn === 'fade') {
+        const blend = isSmoothShot ? 0.14 : instant || (localTime - shot.start < 0.08) ? 1 : 0.28;
+        this.camera.position.lerp(_vecA, blend);
+        this.controls.target.lerp(_vecB, blend);
+        this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, pose.fov, blend);
+        this.camera.updateProjectionMatrix();
+        if (instant) this.controls.update();
+      } else {
+        this.camera.position.lerp(_vecA, 0.11);
+        this.controls.target.lerp(_vecB, 0.11);
+        this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, pose.fov, 0.1);
+        this.camera.updateProjectionMatrix();
+      }
       return;
     }
 
+    // Priority 2: Legacy camera keyframes
+    if (this.project.autoCamera && sceneKeyframes.length > 0) {
+      this.applyCameraKeyframes(localTime, instant, sceneKeyframes);
+      return;
+    }
+
+    // Priority 3: Static scene camera snapshot
     const camera = activeScene.camera;
     if (!camera) return;
     this.camGoalPos = null;
@@ -1577,18 +1636,50 @@ export class StudioEngine {
         };
     const phase = t * 5.2 + rig.phaseOffset;
 
-    // Real-time lip-sync & layered talking gestures (keeps full body movement fluid!)
+    // Real-time multi-viseme lip-sync & layered talking gestures (separate eyes/brows + mouth decal!)
+    const sceneTime = activeScene ? this.currentTime - activeScene.start : this.currentTime;
+    const activeSub = this.getActiveSubtitle();
+    const linkedVoiceActive =
+      isPlayback &&
+      this.project.audioClips.some(
+        (clip) =>
+          clip.kind === 'voiceover' &&
+          clip.speakerId === cfg.id &&
+          (isGlobalAudioClip(clip)
+            ? this.currentTime >= clip.start && this.currentTime < clip.end
+            : clip.sceneId === activeScene?.id && sceneTime >= clip.start && sceneTime < clip.end)
+      );
     const isSpeaker =
       isPlayback &&
-      ((this.project.lipSyncEnabled && activeSpeakerId === cfg.id) || Boolean(resolved.talkOverlay));
-    const mouthOpen = isSpeaker && (this.audioEnergy > 0.16 || Math.sin(t * 15.5) > 0.05);
-    const activeExpr: ExpressionType = mouthOpen ? 'talk' : resolved.expression;
-
+      ((this.project.lipSyncEnabled && (activeSpeakerId === cfg.id || linkedVoiceActive)) ||
+        Boolean(resolved.talkOverlay) ||
+        resolved.animation === 'talk' ||
+        resolved.animation === 'talk_loud');
     const blinkCycle = (this.animClockTime + rig.phaseOffset * 1.7) % 4.2;
     const blinking = blinkCycle > 4.04;
-    const targetFace = rig.getFaceTexture(activeExpr, blinking);
-    if (rig.faceMaterial.map !== targetFace) {
-      rig.faceMaterial.map = targetFace;
+
+    if (isSpeaker) {
+      const subForChar = activeSub?.speakerId === cfg.id ? activeSub : undefined;
+      const viseme = computeMouthViseme({
+        isSpeaking: true,
+        text: subForChar?.text,
+        subStart: subForChar?.start ?? 0,
+        subEnd: subForChar?.end ?? 0,
+        sceneTime,
+        audioEnergy: this.audioEnergy,
+        expression: resolved.expression,
+        loudAction: resolved.animation === 'talk_loud',
+        phaseOffset: rig.phaseOffset,
+      });
+      const eyesTex = rig.getEyesOnlyTexture(resolved.expression, blinking);
+      if (rig.faceMaterial.map !== eyesTex) rig.faceMaterial.map = eyesTex;
+      const mouthTex = rig.getMouthTexture(viseme);
+      if (rig.mouthMaterial.map !== mouthTex) rig.mouthMaterial.map = mouthTex;
+      rig.mouthDecal.visible = true;
+    } else {
+      const targetFace = rig.getFaceTexture(resolved.expression, blinking);
+      if (rig.faceMaterial.map !== targetFace) rig.faceMaterial.map = targetFace;
+      rig.mouthDecal.visible = false;
     }
 
     if (rig.bounceHeight > 0 || rig.bounceVelocity !== 0) {
@@ -2321,13 +2412,18 @@ export class StudioEngine {
       this.renderer.toneMappingExposure = 1.08 + this.lightningFlash * 1.4;
     }
 
-    this.audio.syncClips(
-      this.project.audioClips.filter((clip) => clip.sceneId === activeScene?.id),
-      sceneTime,
-      this.playing
-    );
-
     const activeSub = this.getActiveSubtitle();
+    const sceneLocalAudio = this.project.audioClips.filter(
+      (clip) => !isGlobalAudioClip(clip) && clip.sceneId === activeScene?.id
+    );
+    const globalAudio = this.project.audioClips.filter((clip) => isGlobalAudioClip(clip));
+    this.audio.syncClips(sceneLocalAudio, sceneTime, this.playing, {
+      globalClips: globalAudio,
+      globalTime: this.currentTime,
+      dialogueActive: Boolean(activeSub && activeSub.text.trim()),
+      duckingEnabled: this.project.musicDuckingEnabled !== false,
+    });
+
     if (this.playing && activeSub && activeSub.id !== this.lastSubIdForShake) {
       this.lastSubIdForShake = activeSub.id;
       if (activeSub.text.includes('!')) this.triggerCameraShake(0.16);
@@ -2542,11 +2638,24 @@ export class StudioEngine {
     const scenes = this.project.scenes;
     if (!scenes || scenes.length === 0) return { type: 'none', amount: 0 };
     const active = scenes.find((s) => this.currentTime >= s.start && this.currentTime < s.end);
-    if (!active || active.transition === 'none') return { type: 'none', amount: 0 };
-    const dur = Math.max(0.15, active.transitionDuration || 0.4);
-    const distStart = this.currentTime - active.start;
-    if (distStart >= 0 && distStart < dur && active.start > 0.01) {
-      return { type: active.transition, amount: 1 - distStart / dur };
+    if (active && active.transition !== 'none') {
+      const dur = Math.max(0.15, active.transitionDuration || 0.4);
+      const distStart = this.currentTime - active.start;
+      if (distStart >= 0 && distStart < dur && active.start > 0.01) {
+        return { type: active.transition, amount: 1 - distStart / dur };
+      }
+    }
+    // Check in-scene camera shot fade transition
+    if (active && this.project.autoCamera) {
+      const localTime = this.currentTime - active.start;
+      const shots = getSceneShots(this.project, active.id);
+      const currentShot = shots.find((s) => localTime >= s.start && localTime < s.end);
+      if (currentShot && currentShot.transitionIn === 'fade' && currentShot.start > 0.05) {
+        const distShot = localTime - currentShot.start;
+        if (distShot >= 0 && distShot < 0.28) {
+          return { type: 'fade', amount: (1 - distShot / 0.28) * 0.85 };
+        }
+      }
     }
     return { type: 'none', amount: 0 };
   }

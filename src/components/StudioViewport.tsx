@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { buildCssFilter } from '../data/presets';
+import { getSceneShots, resolveEffectiveVisualSettings } from '../lib/projectHelpers';
 import { StudioEngine, type EngineCallbacks } from '../three/StudioEngine';
 import type {
   BubbleScreenProjection,
@@ -119,7 +120,11 @@ export function StudioViewport({
   );
 
   const selectedChar = project.characters.find((c) => c.id === selectedId);
+  const effVisual = resolveEffectiveVisualSettings(project, activeScene);
+  const sceneShots = getSceneShots(project, activeScene?.id);
+  const activeShot = sceneShots.find((s) => sceneTime >= s.start && sceneTime < s.end);
   const showPortraitGuide = !modelingMode && !renderMode && project.format === '9:16' && project.showGuideFrame;
+  const showSquareGuide = !modelingMode && !renderMode && project.format === '1:1' && project.showGuideFrame;
 
   // Compute karaoke word index and pop-in scale
   const renderSubtitleText = (sub: SubtitleItem) => {
@@ -154,8 +159,8 @@ export function StudioViewport({
     !modelingMode && transitionOverlay.type === 'zoom' && transitionOverlay.amount > 0
       ? 1 + transitionOverlay.amount * 0.18
       : 1;
-  const cssFilter = modelingMode ? '' : buildCssFilter(project);
-  const vig = modelingMode ? 0 : project.vignette ?? 0;
+  const cssFilter = modelingMode ? '' : buildCssFilter(effVisual);
+  const vig = modelingMode ? 0 : effVisual.vignette;
 
   return (
     <div className="relative w-full h-full overflow-hidden bg-[#0A0C10]">
@@ -247,8 +252,25 @@ export function StudioViewport({
         </div>
       )}
 
+      {showSquareGuide && (
+        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
+          <div
+            className="relative h-full border-x border-white/25"
+            style={{
+              aspectRatio: '1 / 1',
+              maxHeight: '100%',
+              boxShadow: '0 0 0 9999px rgba(9, 11, 16, 0.38)',
+            }}
+          >
+            <div className="absolute top-2.5 left-1/2 -translate-x-1/2 text-[10px] font-medium tracking-wide text-white/70 whitespace-nowrap">
+              Cadrage carré 1:1
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* 3D Projected Comic Speech Bubble over active speaking character */}
-      {!modelingMode && project.bubblesEnabled !== false && bubble && bubble.visible && (
+      {!modelingMode && effVisual.bubblesEnabled && bubble && bubble.visible && (
         <div
           className="pointer-events-none absolute z-20 -translate-x-1/2 -translate-y-full transition-opacity duration-150"
           style={{
@@ -266,7 +288,7 @@ export function StudioViewport({
       )}
 
       {/* Active animated subtitle overlay (karaoke + pop-in) */}
-      {!modelingMode && project.subtitlesEnabled !== false && activeSub && activeSub.text.trim() && (
+      {!modelingMode && effVisual.subtitlesEnabled && activeSub && activeSub.text.trim() && (
         <div
           className="pointer-events-none absolute inset-x-0 z-20 flex justify-center px-6"
           style={{
@@ -323,6 +345,12 @@ export function StudioViewport({
             <>
               <span aria-hidden="true" className="text-white/45">·</span>
               <span className="text-amber-300 font-medium">{selectedChar.name}</span>
+            </>
+          )}
+          {activeShot && (
+            <>
+              <span aria-hidden="true" className="text-white/45">·</span>
+              <span className="text-violet-300 font-medium">{activeShot.label}</span>
             </>
           )}
           {dragMode && (

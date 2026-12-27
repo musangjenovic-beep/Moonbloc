@@ -112,8 +112,18 @@ export class StudioAudio {
     this.lastSyncTime = -1;
   }
 
-  /** Synchronize timeline AudioClips (music, voiceover, and procedural SFX) at current playhead time */
-  public syncClips(clips: AudioClip[], currentTime: number, playing: boolean) {
+  /** Synchronize scene-local and global timeline AudioClips with fades and optional music ducking */
+  public syncClips(
+    clips: AudioClip[],
+    currentTime: number,
+    playing: boolean,
+    options?: {
+      globalClips?: AudioClip[];
+      globalTime?: number;
+      dialogueActive?: boolean;
+      duckingEnabled?: boolean;
+    }
+  ) {
     if (!playing || !this.enabled) {
       if (this.activeNodes.size > 0) this.stopAllClips();
       this.triggeredSfxIds.clear();
@@ -123,17 +133,31 @@ export class StudioAudio {
     const ctx = this.ensureContext();
     if (!ctx || !this.masterGain) return;
 
+    const globalTime = options?.globalTime ?? currentTime;
+    const globalClips = options?.globalClips ?? [];
+
     // Reset SFX triggers when looping or seeking backwards
-    if (currentTime < this.lastSyncTime - 0.15) {
+    if (globalTime < this.lastSyncTime - 0.15) {
       this.triggeredSfxIds.clear();
     }
-    this.lastSyncTime = currentTime;
+    this.lastSyncTime = globalTime;
+
+    const scheduled: { clip: AudioClip; time: number }[] = [
+      ...clips.map((clip) => ({ clip, time: currentTime })),
+      ...globalClips.map((clip) => ({ clip, time: globalTime })),
+    ];
+
+    const voiceClipActive = scheduled.some(
+      ({ clip, time }) => clip.kind === 'voiceover' && time >= clip.start && time < clip.end
+    );
+    const shouldDuckMusic =
+      Boolean(options?.duckingEnabled) && (Boolean(options?.dialogueActive) || voiceClipActive);
 
     const activeClipIds = new Set<string>();
     let hasCustomMusicOrVoice = false;
 
-    for (const clip of clips) {
-      if (currentTime >= clip.start && currentTime < clip.end) {
+    for (const { clip, time } of scheduled) {
+      if (time >= clip.start && time < clip.end) {
         if (clip.kind === 'sfx' && clip.sfxId) {
           if (!this.triggeredSfxIds.has(clip.id)) {
             this.triggeredSfxIds.add(clip.id);
@@ -142,14 +166,24 @@ export class StudioAudio {
           continue;
         }
         if (!clip.mediaId) {
-          // Built-in procedural groove clip
           continue;
         }
         hasCustomMusicOrVoice = true;
         activeClipIds.add(clip.id);
+
+        // Compute smooth fade-in / fade-out envelope + music ducking
+        const elapsedInClip = Math.max(0, time - clip.start);
+        const remainInClip = Math.max(0, clip.end - time);
+        const fadeIn = Math.max(0, clip.fadeIn ?? (clip.kind === 'music' ? 0.35 : 0.04));
+        const fadeOut = Math.max(0, clip.fadeOut ?? (clip.kind === 'music' ? 0.45 : 0.05));
+        const fadeInFactor = fadeIn > 0.01 ? Math.min(1, elapsedInClip / fadeIn) : 1;
+        const fadeOutFactor = fadeOut > 0.01 ? Math.min(1, remainInClip / fadeOut) : 1;
+        const duckFactor = clip.kind === 'music' && shouldDuckMusic ? 0.42 : 1;
+        const targetGain = Math.max(0, Math.min(1, clip.volume * fadeInFactor * fadeOutFactor * duckFactor));
+
         const existing = this.activeNodes.get(clip.id);
         if (existing) {
-          existing.gain.gain.setTargetAtTime(clip.volume, ctx.currentTime, 0.05);
+          existing.gain.gain.setTargetAtTime(targetGain, ctx.currentTime, 0.06);
           continue;
         }
         const buf = this.bufferCache.get(clip.mediaId);
@@ -157,19 +191,19 @@ export class StudioAudio {
           void this.ensureMediaLoaded(clip.mediaId);
           continue;
         }
-        const offsetInClip = Math.max(0, currentTime - clip.start + clip.offset);
+        const offsetInClip = Math.max(0, time - clip.start + clip.offset);
         const safeOffset = offsetInClip % Math.max(0.05, buf.duration);
-        const remaining = Math.max(0.05, clip.end - currentTime);
+        const remaining = Math.max(0.05, clip.end - time);
 
         const source = ctx.createBufferSource();
         source.buffer = buf;
-        source.loop = true;
+        source.loop = clip.kind === 'music';
         const g = ctx.createGain();
-        g.gain.value = clip.volume;
+        g.gain.value = targetGain;
         source.connect(g);
         g.connect(this.masterGain);
         try {
-          source.start(0, safeOffset, remaining + 0.05);
+          source.start(0, safeOffset, remaining + 0.08);
           this.activeNodes.set(clip.id, { clipId: clip.id, source, gain: g });
         } catch {
           // ignore scheduling failure
@@ -191,7 +225,9 @@ export class StudioAudio {
     }
 
     // Mute built-in groove only if there's an active custom music clip
-    const builtInActive = clips.some((c) => !c.mediaId && currentTime >= c.start && currentTime < c.end);
+    const builtInActive = scheduled.some(
+      ({ clip, time }) => !clip.mediaId && clip.kind === 'music' && time >= clip.start && time < clip.end
+    );
     if (builtInActive && !hasCustomMusicOrVoice) {
       if (!this.grooveTimer) this.startGroove();
     } else if (!builtInActive) {

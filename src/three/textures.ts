@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { ExpressionType, LightingMood, ShirtPattern } from '../types/studio';
+import type { ExpressionType, LightingMood, MouthViseme, ShirtPattern } from '../types/studio';
 
 function makeCanvas(width: number, height: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
   const canvas = document.createElement('canvas');
@@ -845,7 +845,8 @@ export function createFaceTexture(
   expression: ExpressionType,
   blinking: boolean,
   maxAnisotropy: number,
-  transparentBg = false
+  transparentBg = false,
+  includeMouth = true
 ): THREE.CanvasTexture {
   const [canvas, ctx] = makeCanvas(256, 256);
 
@@ -1054,78 +1055,185 @@ export function createFaceTexture(
     ctx.stroke();
   }
 
-  // Mouth
+  // Mouth (omitted when separate viseme decal layer drives live lip-sync)
+  if (includeMouth) {
+    ctx.strokeStyle = '#1d140e';
+    ctx.lineWidth = 8;
+    ctx.lineCap = 'round';
+    if (expression === 'happy' || expression === 'love' || expression === 'excited') {
+      ctx.fillStyle = '#5c1818';
+      ctx.beginPath();
+      ctx.arc(128, 174, 28, 0.08 * Math.PI, 0.92 * Math.PI);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(108, 177, 40, 8);
+    } else if (expression === 'laugh') {
+      ctx.fillStyle = '#5c1818';
+      ctx.beginPath();
+      ctx.arc(128, 170, 34, 0.05 * Math.PI, 0.95 * Math.PI);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#f87171';
+      ctx.beginPath();
+      ctx.arc(128, 196, 15, Math.PI, 0);
+      ctx.fill();
+    } else if (expression === 'shocked' || expression === 'sleepy') {
+      ctx.fillStyle = '#3b1515';
+      ctx.beginPath();
+      ctx.ellipse(128, 186, 17, 22, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    } else if (expression === 'scared') {
+      ctx.beginPath();
+      ctx.moveTo(98, 190);
+      ctx.quadraticCurveTo(113, 176, 128, 190);
+      ctx.quadraticCurveTo(143, 204, 158, 190);
+      ctx.stroke();
+    } else if (expression === 'cry') {
+      ctx.fillStyle = '#4a1818';
+      ctx.beginPath();
+      ctx.arc(128, 206, 28, Math.PI * 1.15, Math.PI * 1.85);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    } else if (expression === 'angry' || expression === 'sad') {
+      ctx.beginPath();
+      ctx.arc(128, 206, 26, Math.PI * 1.2, Math.PI * 1.8);
+      ctx.stroke();
+    } else if (expression === 'thinking') {
+      ctx.beginPath();
+      ctx.moveTo(108, 188);
+      ctx.lineTo(148, 184);
+      ctx.stroke();
+    } else if (expression === 'dizzy') {
+      ctx.beginPath();
+      ctx.moveTo(100, 188);
+      ctx.bezierCurveTo(116, 176, 140, 200, 156, 188);
+      ctx.stroke();
+    } else if (expression === 'cool') {
+      ctx.beginPath();
+      ctx.arc(122, 168, 26, 0.25 * Math.PI, 0.72 * Math.PI);
+      ctx.stroke();
+    } else if (expression === 'talk') {
+      ctx.fillStyle = '#4a1818';
+      ctx.beginPath();
+      ctx.ellipse(128, 184, 22, 14, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    } else {
+      // curious slight smile
+      ctx.beginPath();
+      ctx.arc(128, 166, 22, 0.18 * Math.PI, 0.82 * Math.PI);
+      ctx.stroke();
+    }
+  }
+
+  return finalizeColorTexture(canvas, maxAnisotropy);
+}
+
+export function createMouthVisemeTexture(
+  viseme: MouthViseme,
+  maxAnisotropy: number
+): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(256, 256);
+  ctx.clearRect(0, 0, 256, 256);
+
   ctx.strokeStyle = '#1d140e';
   ctx.lineWidth = 8;
   ctx.lineCap = 'round';
-  if (expression === 'happy' || expression === 'love' || expression === 'excited') {
-    ctx.fillStyle = '#5c1818';
+  ctx.lineJoin = 'round';
+
+  if (viseme === 'rest') {
     ctx.beginPath();
-    ctx.arc(128, 174, 28, 0.08 * Math.PI, 0.92 * Math.PI);
-    ctx.closePath();
+    ctx.arc(128, 168, 21, 0.2 * Math.PI, 0.8 * Math.PI);
+    ctx.stroke();
+  } else if (viseme === 'closed_m') {
+    // Pressed lips (M / B / P)
+    ctx.lineWidth = 9;
+    ctx.beginPath();
+    ctx.moveTo(104, 184);
+    ctx.quadraticCurveTo(128, 180, 152, 184);
+    ctx.stroke();
+  } else if (viseme === 'slight') {
+    // Slight parting (consonants / soft vowel)
+    ctx.fillStyle = '#4a1818';
+    ctx.beginPath();
+    ctx.ellipse(128, 185, 19, 8, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  } else if (viseme === 'mid') {
+    // Clear mid open speaking mouth with upper teeth hint
+    ctx.fillStyle = '#4a1818';
+    ctx.beginPath();
+    ctx.ellipse(128, 185, 22, 15, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = '#ffffff';
-    ctx.fillRect(108, 177, 40, 8);
-  } else if (expression === 'laugh') {
-    ctx.fillStyle = '#5c1818';
+    ctx.fillRect(112, 174, 32, 6);
+  } else if (viseme === 'wide_a') {
+    // Wide open vowel (A / À) with teeth & tongue
+    ctx.fillStyle = '#471515';
     ctx.beginPath();
-    ctx.arc(128, 170, 34, 0.05 * Math.PI, 0.95 * Math.PI);
-    ctx.closePath();
+    ctx.ellipse(128, 187, 26, 21, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(108, 170, 40, 8);
+    ctx.fillStyle = '#fb7185';
+    ctx.beginPath();
+    ctx.ellipse(128, 198, 14, 7, 0, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (viseme === 'round_o') {
+    // Rounded lip shape (O / U / OU)
+    ctx.fillStyle = '#3b1414';
+    ctx.beginPath();
+    ctx.ellipse(128, 186, 15, 19, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = '#f87171';
     ctx.beginPath();
-    ctx.arc(128, 196, 15, Math.PI, 0);
+    ctx.ellipse(128, 196, 8, 5, 0, 0, Math.PI * 2);
     ctx.fill();
-  } else if (expression === 'shocked' || expression === 'sleepy') {
-    ctx.fillStyle = '#3b1515';
+  } else if (viseme === 'teeth_f') {
+    // Wide bright teeth gap (F / V / S / Z / CH)
+    ctx.fillStyle = '#3b1414';
     ctx.beginPath();
-    ctx.ellipse(128, 186, 17, 22, 0, 0, Math.PI * 2);
+    ctx.roundRect(102, 177, 52, 16, 7);
     ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(106, 178, 44, 7);
     ctx.stroke();
-  } else if (expression === 'scared') {
+  } else if (viseme === 'smile_talk') {
+    // Joyful talking smile
+    ctx.fillStyle = '#5c1818';
     ctx.beginPath();
-    ctx.moveTo(98, 190);
-    ctx.quadraticCurveTo(113, 176, 128, 190);
-    ctx.quadraticCurveTo(143, 204, 158, 190);
-    ctx.stroke();
-  } else if (expression === 'cry') {
-    ctx.fillStyle = '#4a1818';
-    ctx.beginPath();
-    ctx.arc(128, 206, 28, Math.PI * 1.15, Math.PI * 1.85);
+    ctx.arc(128, 173, 29, 0.06 * Math.PI, 0.94 * Math.PI);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
-  } else if (expression === 'angry' || expression === 'sad') {
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(106, 176, 44, 8);
+    ctx.fillStyle = '#fb7185';
     ctx.beginPath();
-    ctx.arc(128, 206, 26, Math.PI * 1.2, Math.PI * 1.8);
-    ctx.stroke();
-  } else if (expression === 'thinking') {
+    ctx.arc(128, 194, 11, Math.PI, 0);
+    ctx.fill();
+  } else if (viseme === 'shout') {
+    // Dramatic open mouth (angry / excited / laugh / loud talk)
+    ctx.fillStyle = '#3b1010';
     ctx.beginPath();
-    ctx.moveTo(108, 188);
-    ctx.lineTo(148, 184);
-    ctx.stroke();
-  } else if (expression === 'dizzy') {
-    ctx.beginPath();
-    ctx.moveTo(100, 188);
-    ctx.bezierCurveTo(116, 176, 140, 200, 156, 188);
-    ctx.stroke();
-  } else if (expression === 'cool') {
-    ctx.beginPath();
-    ctx.arc(122, 168, 26, 0.25 * Math.PI, 0.72 * Math.PI);
-    ctx.stroke();
-  } else if (expression === 'talk') {
-    ctx.fillStyle = '#4a1818';
-    ctx.beginPath();
-    ctx.ellipse(128, 184, 22, 14, 0, 0, Math.PI * 2);
+    ctx.arc(128, 172, 33, 0.03 * Math.PI, 0.97 * Math.PI);
+    ctx.closePath();
     ctx.fill();
     ctx.stroke();
-  } else {
-    // curious slight smile
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(102, 174, 52, 9);
+    ctx.fillStyle = '#f87171';
     ctx.beginPath();
-    ctx.arc(128, 166, 22, 0.18 * Math.PI, 0.82 * Math.PI);
-    ctx.stroke();
+    ctx.ellipse(128, 196, 16, 9, 0, 0, Math.PI * 2);
+    ctx.fill();
   }
 
   return finalizeColorTexture(canvas, maxAnisotropy);

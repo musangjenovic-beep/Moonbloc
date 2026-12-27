@@ -31,6 +31,7 @@ interface HomeHubProps {
   savedCharacters: SavedCharacterRecord[];
   savedAssets: SavedAssetRecord[];
   userEmail: string;
+  authEnabled?: boolean;
   syncStatus: 'syncing' | 'synced' | 'offline' | 'error';
   syncError: string;
   onOpenProject: (project: StudioProject) => void;
@@ -60,6 +61,7 @@ export function HomeHub({
   savedCharacters,
   savedAssets,
   userEmail,
+  authEnabled = true,
   syncStatus,
   syncError,
   onOpenProject,
@@ -161,7 +163,7 @@ export function HomeHub({
         </nav>
 
         <div className={`mt-auto border-t border-white/15 pt-3 space-y-2 ${tab === 'creation' ? 'flex w-full flex-col items-center' : ''}`}>
-          {tab !== 'creation' && (
+          {tab !== 'creation' && authEnabled && (
             <div className="rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-2">
               <div className="truncate text-[11px] font-medium text-white/80">{userEmail}</div>
               <div
@@ -217,17 +219,19 @@ export function HomeHub({
               Les projets restent disponibles hors ligne. Les fichiers audio et la bibliothèque sont conservés sur cet appareil.
             </p>
           )}
-          <button
-            type="button"
-            onClick={onSignOut}
-            title="Se déconnecter"
-            className={`flex items-center justify-center gap-2 rounded-lg border border-white/15 bg-white/[0.08] hover:bg-white/[0.14] text-white/80 cursor-pointer ${
-              tab === 'creation' ? 'h-9 w-9 p-0' : 'w-full px-3 py-2 text-xs font-medium'
-            }`}
-          >
-            <LogOut className="h-3.5 w-3.5 shrink-0" />
-            {tab !== 'creation' && <span>Se déconnecter</span>}
-          </button>
+          {authEnabled && (
+            <button
+              type="button"
+              onClick={onSignOut}
+              title="Se déconnecter"
+              className={`flex items-center justify-center gap-2 rounded-lg border border-white/15 bg-white/[0.08] hover:bg-white/[0.14] text-white/80 cursor-pointer ${
+                tab === 'creation' ? 'h-9 w-9 p-0' : 'w-full px-3 py-2 text-xs font-medium'
+              }`}
+            >
+              <LogOut className="h-3.5 w-3.5 shrink-0" />
+              {tab !== 'creation' && <span>Se déconnecter</span>}
+            </button>
+          )}
         </div>
       </aside>
 

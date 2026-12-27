@@ -6,6 +6,7 @@ import type {
   GlassesType,
   HairStyle,
   HatType,
+  MouthViseme,
   PropType,
   ScenePresetId,
 } from '../types/studio';
@@ -15,6 +16,7 @@ import {
   createCrosswalkTexture,
   createFaceTexture,
   createGrassTexture,
+  createMouthVisemeTexture,
   createRoadTexture,
   createShirtTexture,
   createSidewalkTexture,
@@ -34,8 +36,14 @@ export interface CharacterRig {
   rightLegPivot: THREE.Group;
   selectionRing: THREE.Mesh;
   faceMaterial: THREE.MeshStandardMaterial;
+  mouthMaterial: THREE.MeshStandardMaterial;
+  mouthDecal: THREE.Mesh;
   faceTextures: Partial<Record<ExpressionType, { open: THREE.CanvasTexture; blink: THREE.CanvasTexture }>>;
+  eyesOnlyTextures: Partial<Record<ExpressionType, { open: THREE.CanvasTexture; blink: THREE.CanvasTexture }>>;
+  mouthTextures: Partial<Record<MouthViseme, THREE.CanvasTexture>>;
   getFaceTexture: (expr: ExpressionType, blink: boolean) => THREE.CanvasTexture;
+  getEyesOnlyTexture: (expr: ExpressionType, blink: boolean) => THREE.CanvasTexture;
+  getMouthTexture: (viseme: MouthViseme) => THREE.CanvasTexture;
   hitbox: THREE.Mesh;
   phaseOffset: number;
   bounceVelocity: number;
@@ -1005,18 +1013,42 @@ export function createCharacterRig(config: CharacterConfig, maxAnisotropy: numbe
   headPivot.position.set(0, 1.88, 0);
   bodyPivot.add(headPivot);
 
-  // Lazy-cache transparent facial decal textures (open + blink) so curved Roblox head has zero seams
+  // Lazy-cache transparent facial decal textures (open + blink) + separate mouth viseme layer
   const faceTextures: Partial<Record<ExpressionType, { open: THREE.CanvasTexture; blink: THREE.CanvasTexture }>> = {};
+  const eyesOnlyTextures: Partial<Record<ExpressionType, { open: THREE.CanvasTexture; blink: THREE.CanvasTexture }>> = {};
+  const mouthTextures: Partial<Record<MouthViseme, THREE.CanvasTexture>> = {};
+
   const getFaceTexture = (ex: ExpressionType, blink: boolean): THREE.CanvasTexture => {
     let pair = faceTextures[ex];
     if (!pair) {
       pair = {
-        open: createFaceTexture(config.skinColor, ex, false, maxAnisotropy, true),
-        blink: createFaceTexture(config.skinColor, ex, true, maxAnisotropy, true),
+        open: createFaceTexture(config.skinColor, ex, false, maxAnisotropy, true, true),
+        blink: createFaceTexture(config.skinColor, ex, true, maxAnisotropy, true, true),
       };
       faceTextures[ex] = pair;
     }
     return blink ? pair.blink : pair.open;
+  };
+
+  const getEyesOnlyTexture = (ex: ExpressionType, blink: boolean): THREE.CanvasTexture => {
+    let pair = eyesOnlyTextures[ex];
+    if (!pair) {
+      pair = {
+        open: createFaceTexture(config.skinColor, ex, false, maxAnisotropy, true, false),
+        blink: createFaceTexture(config.skinColor, ex, true, maxAnisotropy, true, false),
+      };
+      eyesOnlyTextures[ex] = pair;
+    }
+    return blink ? pair.blink : pair.open;
+  };
+
+  const getMouthTexture = (viseme: MouthViseme): THREE.CanvasTexture => {
+    let tex = mouthTextures[viseme];
+    if (!tex) {
+      tex = createMouthVisemeTexture(viseme, maxAnisotropy);
+      mouthTextures[viseme] = tex;
+    }
+    return tex;
   };
 
   const faceMaterial = new THREE.MeshStandardMaterial({
@@ -1028,6 +1060,17 @@ export function createCharacterRig(config: CharacterConfig, maxAnisotropy: numbe
     polygonOffset: true,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
+  });
+
+  const mouthMaterial = new THREE.MeshStandardMaterial({
+    map: getMouthTexture('rest'),
+    transparent: true,
+    alphaTest: 0.04,
+    roughness: 0.4,
+    metalness: 0.0,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
   });
 
   // Iconic beveled cylindrical Roblox-style head using LatheGeometry
@@ -1056,6 +1099,15 @@ export function createCharacterRig(config: CharacterConfig, maxAnisotropy: numbe
   );
   faceDecal.position.y = 0.33;
   headPivot.add(faceDecal);
+
+  // Dedicated curved mouth viseme overlay for fluid lip-sync without changing eyes/brows
+  const mouthDecal = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.3455, 0.3455, 0.5, 20, 1, true, -0.78, 1.56),
+    mouthMaterial
+  );
+  mouthDecal.position.y = 0.33;
+  mouthDecal.visible = false;
+  headPivot.add(mouthDecal);
 
   // Hair & optional hat / glasses
   const hairGroup = buildHairMesh(config.hairStyle, hairMat, beadMat);
@@ -1095,8 +1147,14 @@ export function createCharacterRig(config: CharacterConfig, maxAnisotropy: numbe
     rightLegPivot,
     selectionRing,
     faceMaterial,
+    mouthMaterial,
+    mouthDecal,
     faceTextures,
+    eyesOnlyTextures,
+    mouthTextures,
     getFaceTexture,
+    getEyesOnlyTexture,
+    getMouthTexture,
     hitbox,
     phaseOffset: index * 1.15,
     bounceVelocity: 0,
@@ -1113,6 +1171,18 @@ export function disposeCharacterRig(rig: CharacterRig) {
     pair.blink.dispose();
     texSet.add(pair.open);
     texSet.add(pair.blink);
+  });
+  Object.values(rig.eyesOnlyTextures).forEach((pair) => {
+    if (!pair) return;
+    pair.open.dispose();
+    pair.blink.dispose();
+    texSet.add(pair.open);
+    texSet.add(pair.blink);
+  });
+  Object.values(rig.mouthTextures).forEach((tex) => {
+    if (!tex) return;
+    tex.dispose();
+    texSet.add(tex);
   });
   rig.root.traverse((obj) => {
     if (obj instanceof THREE.Mesh) {

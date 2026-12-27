@@ -9,12 +9,23 @@ import {
   Subtitles,
   Volume2,
 } from 'lucide-react';
+import { useState } from 'react';
 import { FILTER_OPTIONS, SFX_CATALOG, VFX_CATALOG } from '../data/presets';
-import type { SfxId, StudioProject, VfxType, VideoFilterPreset } from '../types/studio';
+import { resolveEffectiveVisualSettings } from '../lib/projectHelpers';
+import type {
+  SceneItem,
+  SceneVideoOverrides,
+  SfxId,
+  StudioProject,
+  VfxType,
+  VideoFilterPreset,
+} from '../types/studio';
 
 interface EffectsPanelProps {
   project: StudioProject;
+  activeScene?: SceneItem;
   onUpdate: (patch: Partial<StudioProject>) => void;
+  onUpdateSceneVideoOverrides?: (sceneId: string, overrides: SceneVideoOverrides | undefined) => void;
   onPreviewSfx?: (sfxId: SfxId) => void;
   onAddSfxClip?: (sfxId: SfxId) => void;
   onAddVfxClip?: (type: VfxType) => void;
@@ -22,23 +33,43 @@ interface EffectsPanelProps {
 
 export function EffectsPanel({
   project,
+  activeScene,
   onUpdate,
+  onUpdateSceneVideoOverrides,
   onPreviewSfx,
   onAddSfxClip,
   onAddVfxClip,
 }: EffectsPanelProps) {
-  const bubblesOn = project.bubblesEnabled !== false;
-  const subsOn = project.subtitlesEnabled !== false;
-  const activeFilter: VideoFilterPreset = project.filterPreset ?? 'none';
+  const [targetScope, setTargetScope] = useState<'global' | 'scene'>('scene');
+  const editingScene = targetScope === 'scene' && Boolean(activeScene && onUpdateSceneVideoOverrides);
+  const eff = resolveEffectiveVisualSettings(project, editingScene ? activeScene : undefined);
+  const bubblesOn = eff.bubblesEnabled;
+  const subsOn = eff.subtitlesEnabled;
+  const activeFilter: VideoFilterPreset = eff.filterPreset;
+
+  const applyVisualPatch = (patch: SceneVideoOverrides) => {
+    if (editingScene && activeScene && onUpdateSceneVideoOverrides) {
+      onUpdateSceneVideoOverrides(activeScene.id, {
+        ...(activeScene.videoOverrides ?? {}),
+        ...patch,
+      });
+    } else {
+      onUpdate(patch);
+    }
+  };
 
   const resetFilters = () => {
-    onUpdate({
-      filterPreset: 'none',
-      brightness: 1,
-      contrast: 1,
-      saturation: 1,
-      vignette: 0,
-    });
+    if (editingScene && activeScene && onUpdateSceneVideoOverrides) {
+      onUpdateSceneVideoOverrides(activeScene.id, undefined);
+    } else {
+      onUpdate({
+        filterPreset: 'none',
+        brightness: 1,
+        contrast: 1,
+        saturation: 1,
+        vignette: 0,
+      });
+    }
   };
 
   return (
@@ -46,17 +77,47 @@ export function EffectsPanel({
       <div>
         <div className="font-semibold text-white">Filtres, Bulles & Sous-titres</div>
         <div className="text-[11px] text-white/50">
-          Appliqués en direct dans l’éditeur, le rendu et la vidéo exportée.
+          Personnalisez l’image globalement ou scène par scène comme dans un montage vidéo.
         </div>
       </div>
 
+      {/* Scope Switcher: Scene vs Global */}
+      {activeScene && onUpdateSceneVideoOverrides && (
+        <div className="rounded-lg border border-white/10 bg-black/25 p-1 grid grid-cols-2 gap-1">
+          <button
+            type="button"
+            onClick={() => setTargetScope('scene')}
+            className={`rounded-md px-2 py-1.5 text-[10.5px] font-semibold truncate cursor-pointer ${
+              editingScene
+                ? 'bg-amber-500 text-[#111318]'
+                : 'text-white/65 hover:text-white hover:bg-white/5'
+            }`}
+          >
+            {activeScene.name}
+          </button>
+          <button
+            type="button"
+            onClick={() => setTargetScope('global')}
+            className={`rounded-md px-2 py-1.5 text-[10.5px] font-semibold cursor-pointer ${
+              !editingScene
+                ? 'bg-sky-500 text-[#08121c]'
+                : 'text-white/65 hover:text-white hover:bg-white/5'
+            }`}
+          >
+            Tout le projet
+          </button>
+        </div>
+      )}
+
       {/* Master toggles: Bubbles & Subtitles */}
       <div className="space-y-2 rounded-lg border border-white/10 bg-white/[0.025] p-2.5">
-        <div className="text-[11px] font-medium text-white/75">Affichage à l’écran</div>
+        <div className="text-[11px] font-medium text-white/75">
+          Affichage à l’écran {editingScene ? '(cette scène)' : '(global)'}
+        </div>
 
         <button
           type="button"
-          onClick={() => onUpdate({ bubblesEnabled: !bubblesOn })}
+          onClick={() => applyVisualPatch({ bubblesEnabled: !bubblesOn })}
           className={`flex w-full items-center justify-between rounded-lg border px-2.5 py-2 text-left transition-colors cursor-pointer ${
             bubblesOn
               ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-100'
@@ -78,7 +139,7 @@ export function EffectsPanel({
 
         <button
           type="button"
-          onClick={() => onUpdate({ subtitlesEnabled: !subsOn })}
+          onClick={() => applyVisualPatch({ subtitlesEnabled: !subsOn })}
           className={`flex w-full items-center justify-between rounded-lg border px-2.5 py-2 text-left transition-colors cursor-pointer ${
             subsOn
               ? 'border-amber-500/60 bg-amber-500/15 text-amber-100'
@@ -146,7 +207,7 @@ export function EffectsPanel({
             onClick={resetFilters}
             className="inline-flex items-center gap-1 text-[10px] text-white/50 hover:text-white cursor-pointer"
           >
-            <RotateCcw className="h-3 w-3" /> Réinitialiser
+            <RotateCcw className="h-3 w-3" /> {editingScene ? 'Hériter global' : 'Réinitialiser'}
           </button>
         </div>
 
@@ -157,7 +218,7 @@ export function EffectsPanel({
               <button
                 key={f.id}
                 type="button"
-                onClick={() => onUpdate({ filterPreset: f.id })}
+                onClick={() => applyVisualPatch({ filterPreset: f.id })}
                 className={`flex items-center gap-2 rounded-lg border px-2 py-1.5 text-left text-[11px] cursor-pointer ${
                   active
                     ? 'border-amber-500 bg-amber-500/15 text-amber-100 font-semibold'
@@ -179,7 +240,7 @@ export function EffectsPanel({
             <div className="mb-1 flex justify-between text-[10px] text-white/55">
               <span>Luminosité</span>
               <span className="font-mono tabular-nums">
-                {Math.round((project.brightness ?? 1) * 100)}%
+                {Math.round(eff.brightness * 100)}%
               </span>
             </div>
             <input
@@ -187,8 +248,8 @@ export function EffectsPanel({
               min={0.7}
               max={1.4}
               step={0.02}
-              value={project.brightness ?? 1}
-              onChange={(e) => onUpdate({ brightness: Number(e.target.value) })}
+              value={eff.brightness}
+              onChange={(e) => applyVisualPatch({ brightness: Number(e.target.value) })}
               className="studio-slider w-full"
             />
           </div>
@@ -196,7 +257,7 @@ export function EffectsPanel({
             <div className="mb-1 flex justify-between text-[10px] text-white/55">
               <span>Contraste</span>
               <span className="font-mono tabular-nums">
-                {Math.round((project.contrast ?? 1) * 100)}%
+                {Math.round(eff.contrast * 100)}%
               </span>
             </div>
             <input
@@ -204,8 +265,8 @@ export function EffectsPanel({
               min={0.7}
               max={1.5}
               step={0.02}
-              value={project.contrast ?? 1}
-              onChange={(e) => onUpdate({ contrast: Number(e.target.value) })}
+              value={eff.contrast}
+              onChange={(e) => applyVisualPatch({ contrast: Number(e.target.value) })}
               className="studio-slider w-full"
             />
           </div>
@@ -213,7 +274,7 @@ export function EffectsPanel({
             <div className="mb-1 flex justify-between text-[10px] text-white/55">
               <span>Saturation</span>
               <span className="font-mono tabular-nums">
-                {Math.round((project.saturation ?? 1) * 100)}%
+                {Math.round(eff.saturation * 100)}%
               </span>
             </div>
             <input
@@ -221,8 +282,8 @@ export function EffectsPanel({
               min={0}
               max={1.8}
               step={0.05}
-              value={project.saturation ?? 1}
-              onChange={(e) => onUpdate({ saturation: Number(e.target.value) })}
+              value={eff.saturation}
+              onChange={(e) => applyVisualPatch({ saturation: Number(e.target.value) })}
               className="studio-slider w-full"
             />
           </div>
@@ -230,7 +291,7 @@ export function EffectsPanel({
             <div className="mb-1 flex justify-between text-[10px] text-white/55">
               <span>Vignettage cinéma</span>
               <span className="font-mono tabular-nums">
-                {Math.round((project.vignette ?? 0) * 100)}%
+                {Math.round(eff.vignette * 100)}%
               </span>
             </div>
             <input
@@ -238,8 +299,8 @@ export function EffectsPanel({
               min={0}
               max={0.75}
               step={0.05}
-              value={project.vignette ?? 0}
-              onChange={(e) => onUpdate({ vignette: Number(e.target.value) })}
+              value={eff.vignette}
+              onChange={(e) => applyVisualPatch({ vignette: Number(e.target.value) })}
               className="studio-slider w-full"
             />
           </div>
@@ -325,15 +386,24 @@ export function EffectsPanel({
         </div>
       )}
 
-      {/* Subtitle quick presets note */}
+      {/* Subtitle & audio ducking */}
       <div className="rounded-lg border border-white/10 bg-white/[0.025] p-2.5 space-y-2">
-        <div className="text-[11px] font-medium text-white/75">Synchronisation labiale</div>
+        <div className="text-[11px] font-medium text-white/75">Voix, lèvres & mixage</div>
         <label className="flex items-center justify-between text-[11px] text-white/80 cursor-pointer">
-          <span>Bouche animée sur la voix</span>
+          <span>Bouche multi-visèmes sur dialogues</span>
           <input
             type="checkbox"
             checked={project.lipSyncEnabled}
             onChange={(e) => onUpdate({ lipSyncEnabled: e.target.checked })}
+            className="accent-amber-500"
+          />
+        </label>
+        <label className="flex items-center justify-between text-[11px] text-white/80 cursor-pointer">
+          <span>Baisser la musique sous les voix</span>
+          <input
+            type="checkbox"
+            checked={project.musicDuckingEnabled !== false}
+            onChange={(e) => onUpdate({ musicDuckingEnabled: e.target.checked })}
             className="accent-amber-500"
           />
         </label>

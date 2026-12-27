@@ -19,10 +19,10 @@ interface VoiceSubtitleStudioProps {
   onVoiceStateChange: (next: VoiceRecordingState) => void;
   onPrepareVoiceover: () => void;
   onCountdownBeep: (isGo?: boolean) => void;
-  onImportAudioClip: (file: File, kind: 'music' | 'voiceover') => void;
-  onSaveRecordedVoiceover: (blob: Blob, duration: number, startAt: number) => void;
+  onImportAudioClip: (file: File, kind: 'music' | 'voiceover', scope?: 'scene' | 'global', speakerId?: string) => void;
+  onSaveRecordedVoiceover: (blob: Blob, duration: number, startAt: number, speakerId?: string) => void;
   onGenerateAutoSubtitles: (script: string, speakerId: string, startAt: number) => void;
-  onPreviewTts: (text: string) => void;
+  onPreviewTts: (text: string, speakerId?: string) => void;
 }
 
 export function VoiceSubtitleStudio({
@@ -40,9 +40,10 @@ export function VoiceSubtitleStudio({
   onPreviewTts,
 }: VoiceSubtitleStudioProps) {
   const [script, setScript] = useState(
-    'Dans cette ville incroyable.\nQuand Shontel passe, tout le monde regarde !\nMême le taxi-bus s’arrête pour saluer.'
+    'Dans cette ville incroyable.\nQuand Shontel passe, tout le monde regarde !\nTout le monde s’arrête pour saluer.'
   );
   const [speakerId, setSpeakerId] = useState(selectedSpeakerId || characters[0]?.id || '');
+  const [musicScope, setMusicScope] = useState<'global' | 'scene'>('global');
   const [dictating, setDictating] = useState(false);
   const [recError, setRecError] = useState<string | null>(null);
 
@@ -108,7 +109,7 @@ export function VoiceSubtitleStudio({
       const blob = new Blob(recChunksRef.current, { type: mr.mimeType || 'audio/webm' });
       const dur = Math.max(0.5, (Date.now() - recStartWallRef.current) / 1000);
       onVoiceStateChange({ phase: 'idle', countdown: 0, startTime: insertTime, elapsed: 0 });
-      onSaveRecordedVoiceover(blob, dur, insertTime);
+      onSaveRecordedVoiceover(blob, dur, insertTime, speakerId || undefined);
     };
 
     mediaRecRef.current = mr;
@@ -272,6 +273,30 @@ export function VoiceSubtitleStudio({
           </div>
         )}
 
+        <div className="flex items-center justify-between gap-2 pt-1 text-[10px]">
+          <span className="text-white/55">Portée musique :</span>
+          <div className="inline-flex rounded border border-white/10 bg-black/30 p-0.5">
+            <button
+              type="button"
+              onClick={() => setMusicScope('global')}
+              className={`rounded px-2 py-0.5 cursor-pointer ${
+                musicScope === 'global' ? 'bg-sky-500 text-[#08121c] font-bold' : 'text-white/65 hover:text-white'
+              }`}
+            >
+              Globale
+            </button>
+            <button
+              type="button"
+              onClick={() => setMusicScope('scene')}
+              className={`rounded px-2 py-0.5 cursor-pointer ${
+                musicScope === 'scene' ? 'bg-amber-500 text-[#111318] font-bold' : 'text-white/65 hover:text-white'
+              }`}
+            >
+              Scène
+            </button>
+          </div>
+        </div>
+
         <div className="grid grid-cols-2 gap-1.5">
           <button
             type="button"
@@ -279,7 +304,7 @@ export function VoiceSubtitleStudio({
             className="inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-lg border border-white/12 bg-white/[0.05] hover:bg-white/[0.1] px-2 py-1.5 text-[11px] text-white/90 cursor-pointer"
           >
             <Music className="h-3.5 w-3.5 text-sky-400" />
-            <span>Musique</span>
+            <span>{musicScope === 'global' ? 'Musique (tout)' : 'Musique (scène)'}</span>
           </button>
           <button
             type="button"
@@ -289,8 +314,8 @@ export function VoiceSubtitleStudio({
             <Mic className="h-3.5 w-3.5 text-emerald-400" />
             <span>Fichier voix</span>
           </button>
-          <input ref={musicInputRef} type="file" accept="audio/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) onImportAudioClip(f, 'music'); e.target.value = ''; }} />
-          <input ref={voiceInputRef} type="file" accept="audio/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) onImportAudioClip(f, 'voiceover'); e.target.value = ''; }} />
+          <input ref={musicInputRef} type="file" accept="audio/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) onImportAudioClip(f, 'music', musicScope); e.target.value = ''; }} />
+          <input ref={voiceInputRef} type="file" accept="audio/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) onImportAudioClip(f, 'voiceover', 'scene', speakerId || undefined); e.target.value = ''; }} />
         </div>
       </div>
 
@@ -348,7 +373,7 @@ export function VoiceSubtitleStudio({
           </button>
           <button
             type="button"
-            onClick={() => onPreviewTts(script)}
+            onClick={() => onPreviewTts(script, speakerId || undefined)}
             className="inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-lg border border-white/12 bg-white/[0.06] hover:bg-white/[0.12] px-2.5 py-2 text-[11px] font-medium text-white cursor-pointer"
           >
             <Volume2 className="h-3.5 w-3.5 text-amber-400" />

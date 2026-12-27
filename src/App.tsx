@@ -57,6 +57,7 @@ import {
   CAMERA_PRESETS,
   DEFAULT_PROJECT,
   EXPRESSION_OPTIONS,
+  FILTER_OPTIONS,
   GLASSES_OPTIONS,
   HAIR_COLOR_PALETTE,
   HAIR_OPTIONS,
@@ -80,6 +81,18 @@ import {
   createSceneObjectFromAsset,
 } from './data/presets';
 import {
+  CAMERA_MOVE_OPTIONS,
+  CAMERA_SHOT_TYPES,
+} from './lib/cameraShots';
+import {
+  createShotFromPreset,
+  getSceneShots,
+  hasSceneVideoOverride,
+  isGlobalAudioClip,
+  packShotsTight,
+  resolveEffectiveVisualSettings,
+} from './lib/projectHelpers';
+import {
   deleteProject,
   deleteSavedAsset,
   deleteSavedCharacter,
@@ -100,11 +113,18 @@ import type {
   AspectFormat,
   AudioClip,
   BubbleScreenProjection,
+  CameraMoveType,
+  CameraShot,
+  CameraShotTransition,
+  CameraShotType,
   CameraSnapshot,
   CameraKeyframe,
   CharacterActionClip,
   CharacterConfig,
+  CharacterVoiceProfile,
   ClipboardClip,
+  ExportBitrateQuality,
+  ExportFps,
   SavedAssetRecord,
   SavedCharacterRecord,
   SavedTextureRecord,
@@ -112,6 +132,7 @@ import type {
   SceneItem,
   SceneObject,
   SceneObjectType,
+  SceneVideoOverrides,
   SfxId,
   StudioProject,
   SubtitleItem,
@@ -125,6 +146,8 @@ import type {
 } from './types/studio';
 
 const MAX_VIDEO_DURATION = 65;
+const AUTH_ENABLED = false;
+const LOCAL_OWNER_ID = 'local-guest';
 const DEFAULT_SCENE_CAMERA: CameraSnapshot = {
   position: [0.3, 3, 14.5],
   target: [0, 1.85, -4],
@@ -231,9 +254,13 @@ function cloneSceneTimelineContent(
       actionClips: [...character.actionClips, ...cloneClips(character.actionClips)],
     })),
     subtitles: [...project.subtitles, ...cloneClips(project.subtitles)],
-    audioClips: [...project.audioClips, ...cloneClips(project.audioClips)],
+    audioClips: [
+      ...project.audioClips,
+      ...cloneClips(project.audioClips.filter((clip) => !isGlobalAudioClip(clip))),
+    ],
     vfxClips: [...project.vfxClips, ...cloneClips(project.vfxClips)],
     cameraKeyframes: [...project.cameraKeyframes, ...cloneClips(project.cameraKeyframes)],
+    cameraShots: [...(project.cameraShots || []), ...cloneClips(project.cameraShots || [])],
     sceneObjects: [...project.sceneObjects, ...cloneClips(project.sceneObjects)],
   };
 }
@@ -275,7 +302,10 @@ function splitSceneTimelineContent(
       actionClips: splitClips(character.actionClips),
     })),
     subtitles: splitClips(project.subtitles),
-    audioClips: splitClips(project.audioClips),
+    audioClips: [
+      ...project.audioClips.filter(isGlobalAudioClip),
+      ...splitClips(project.audioClips.filter((clip) => !isGlobalAudioClip(clip))),
+    ],
     vfxClips: splitClips(project.vfxClips),
     cameraKeyframes: project.cameraKeyframes.map((keyframe) =>
       keyframe.sceneId === sourceSceneId && keyframe.time >= splitTime
@@ -287,6 +317,7 @@ function splitSceneTimelineContent(
           }
         : keyframe
     ),
+    cameraShots: splitClips(project.cameraShots || []),
     sceneObjects: [
       ...project.sceneObjects,
       ...project.sceneObjects
@@ -399,12 +430,25 @@ function hydrateProject(raw: Partial<StudioProject> | null | undefined): StudioP
     packedScenes.scenes,
     alreadyScoped
   );
-  const scopedAudioClips = scopeTimelineClips(audioClips, packedScenes.scenes, alreadyScoped);
+  const rawGlobalAudio = audioClips.filter(isGlobalAudioClip).map((clip) => ({
+    ...clip,
+    scope: 'global' as const,
+    sceneId: undefined,
+  }));
+  const scopedLocalAudio = scopeTimelineClips(
+    audioClips.filter((clip) => !isGlobalAudioClip(clip)),
+    packedScenes.scenes,
+    alreadyScoped
+  ).map((clip) => ({ ...clip, scope: clip.scope ?? ('scene' as const) }));
+  const scopedAudioClips = [...rawGlobalAudio, ...scopedLocalAudio];
   const vfxClips = scopeTimelineClips(
     Array.isArray(raw.vfxClips) ? raw.vfxClips : [],
     packedScenes.scenes,
     alreadyScoped
   );
+  const cameraShots: CameraShot[] = Array.isArray(raw.cameraShots)
+    ? raw.cameraShots.filter((shot) => shot && packedScenes.scenes.some((s) => s.id === shot.sceneId))
+    : [];
   const characters = alreadyScoped
     ? baseCharacters
     : baseCharacters.map((character) => ({
@@ -430,6 +474,7 @@ function hydrateProject(raw: Partial<StudioProject> | null | undefined): StudioP
     createdAt: raw.createdAt || now,
     updatedAt: raw.updatedAt || now,
     duration: packedScenes.duration,
+    musicDuckingEnabled: raw.musicDuckingEnabled ?? true,
     bubblesEnabled: raw.bubblesEnabled ?? true,
     subtitlesEnabled: raw.subtitlesEnabled ?? true,
     subtitleScale: raw.subtitleScale ?? 1.0,
@@ -440,6 +485,8 @@ function hydrateProject(raw: Partial<StudioProject> | null | undefined): StudioP
     saturation: raw.saturation ?? 1.0,
     vignette: raw.vignette ?? 0,
     exportQuality: raw.exportQuality ?? '720p',
+    exportFps: raw.exportFps ?? 30,
+    exportBitrateQuality: raw.exportBitrateQuality ?? 'high',
     scenes: packedScenes.scenes,
     sceneObjects,
     characters,
@@ -447,6 +494,7 @@ function hydrateProject(raw: Partial<StudioProject> | null | undefined): StudioP
     vfxClips,
     subtitles,
     cameraKeyframes,
+    cameraShots,
   };
 }
 
@@ -470,9 +518,10 @@ function measureAudioDuration(file: Blob): Promise<number> {
 
 export default function App() {
   const [screen, setScreen] = useState<'home' | 'studio'>('home');
-  const [authReady, setAuthReady] = useState(false);
+  const [authReady, setAuthReady] = useState(!AUTH_ENABLED);
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [authError, setAuthError] = useState('');
+  const activeOwnerId = AUTH_ENABLED ? (authUser?.id ?? null) : LOCAL_OWNER_ID;
   const [studioMode, setStudioMode] = useState<'editor' | 'render'>('editor');
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>('montage');
   const isRenderMode = studioMode === 'render';
@@ -507,6 +556,7 @@ export default function App() {
   const [editingSceneId, setEditingSceneId] = useState<string | null>(DEFAULT_PROJECT.scenes[0]?.id ?? null);
   const currentTimeRef = useRef(0);
   currentTimeRef.current = currentTime;
+  const dragHistorySnapshotRef = useRef<StudioProject | null>(null);
   const transitionPreviewTimerRef = useRef<number | null>(null);
   const [clipboard, setClipboard] = useState<ClipboardClip | null>(null);
   const [mobileDrawer, setMobileDrawer] = useState<'none' | 'left' | 'right'>('none');
@@ -577,6 +627,10 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (!AUTH_ENABLED) {
+      setAuthReady(true);
+      return;
+    }
     if (!supabaseClient) {
       setAuthReady(true);
       return;
@@ -616,6 +670,11 @@ export default function App() {
         : [current, ...prev];
       return next.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
     });
+    if (!AUTH_ENABLED) {
+      setSyncStatus('synced');
+      setSyncError('');
+      return;
+    }
     if (!navigator.onLine) {
       setSyncStatus('offline');
       return;
@@ -632,6 +691,11 @@ export default function App() {
   }, []);
 
   const syncNow = useCallback(async (ownerId: string) => {
+    if (!AUTH_ENABLED) {
+      setSyncStatus('synced');
+      setSyncError('');
+      return;
+    }
     if (!navigator.onLine) {
       setSyncStatus('offline');
       return;
@@ -643,28 +707,28 @@ export default function App() {
     try {
       if (screen === 'studio') await persistActiveProject(ownerId);
       const syncedProjects = await syncProjectsWithCloud(ownerId);
-      if (authUser?.id === ownerId) {
+      if (activeOwnerId === ownerId) {
         setProjects(syncedProjects);
         setSyncStatus('synced');
       }
     } catch (error) {
-      if (authUser?.id === ownerId) {
+      if (activeOwnerId === ownerId) {
         setSyncStatus(navigator.onLine ? 'error' : 'offline');
         setSyncError(error instanceof Error ? error.message : 'La synchronisation a échoué.');
       }
     } finally {
       syncLockRef.current = false;
     }
-  }, [authUser?.id, persistActiveProject, screen]);
+  }, [activeOwnerId, persistActiveProject, screen]);
 
   useEffect(() => {
     const handleOnline = () => {
       setIsOnline(true);
-      if (authUser?.id) void syncNow(authUser.id);
+      if (AUTH_ENABLED && activeOwnerId) void syncNow(activeOwnerId);
     };
     const handleOffline = () => {
       setIsOnline(false);
-      if (authUser?.id) setSyncStatus('offline');
+      if (AUTH_ENABLED && activeOwnerId) setSyncStatus('offline');
     };
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
@@ -672,11 +736,11 @@ export default function App() {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
-  }, [authUser?.id, syncNow]);
+  }, [activeOwnerId, syncNow]);
 
   // Load this user's local cache first, then reconcile it with their cloud projects.
   useEffect(() => {
-    const ownerId = authUser?.id;
+    const ownerId = activeOwnerId;
     setDbReady(false);
     setLoadedUserId(null);
     setProjects([]);
@@ -687,7 +751,7 @@ export default function App() {
       try {
         let projs = await listProjects(ownerId);
         if (!active) return;
-        if (navigator.onLine) {
+        if (AUTH_ENABLED && navigator.onLine) {
           setSyncStatus('syncing');
           setSyncError('');
           try {
@@ -700,7 +764,7 @@ export default function App() {
             setSyncError(error instanceof Error ? error.message : 'La synchronisation a échoué.');
           }
         } else {
-          setSyncStatus('offline');
+          setSyncStatus(AUTH_ENABLED ? 'offline' : 'synced');
         }
         if (projs.length === 0) {
           let legacyRaw: string | null = null;
@@ -717,7 +781,7 @@ export default function App() {
           await saveProject(seed, ownerId);
           if (!active) return;
           projs = [seed];
-          if (navigator.onLine) {
+          if (AUTH_ENABLED && navigator.onLine) {
             try {
               await pushProjectToCloud(ownerId, seed);
               setSyncStatus('synced');
@@ -728,7 +792,7 @@ export default function App() {
               setSyncError(error instanceof Error ? error.message : 'La synchronisation a échoué.');
             }
           } else {
-            setSyncStatus('offline');
+            setSyncStatus(AUTH_ENABLED ? 'offline' : 'synced');
           }
         }
         projs = projs.map((p) => hydrateProject(p));
@@ -756,16 +820,16 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [authUser?.id]);
+  }, [activeOwnerId]);
 
   useEffect(() => {
-    if (!authUser?.id || !dbReady || loadedUserId !== authUser.id || screen !== 'home' || !isOnline) return;
-    void syncNow(authUser.id);
-  }, [authUser?.id, dbReady, isOnline, loadedUserId, screen, syncNow]);
+    if (!AUTH_ENABLED || !activeOwnerId || !dbReady || loadedUserId !== activeOwnerId || screen !== 'home' || !isOnline) return;
+    void syncNow(activeOwnerId);
+  }, [activeOwnerId, dbReady, isOnline, loadedUserId, screen, syncNow]);
 
   // Save locally first; a failed cloud request is retried by the next sync.
   useEffect(() => {
-    const ownerId = authUser?.id;
+    const ownerId = activeOwnerId;
     if (!ownerId || !dbReady || loadedUserId !== ownerId || screen !== 'studio') return;
     if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
     saveTimerRef.current = window.setTimeout(async () => {
@@ -779,6 +843,10 @@ export default function App() {
             : [updated, ...prev];
           return [...next].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
         });
+        if (!AUTH_ENABLED) {
+          setSyncStatus('synced');
+          return;
+        }
         if (!navigator.onLine) {
           setSyncStatus('offline');
           return;
@@ -795,7 +863,7 @@ export default function App() {
     return () => {
       if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
     };
-  }, [authUser?.id, dbReady, loadedUserId, project, screen]);
+  }, [activeOwnerId, dbReady, loadedUserId, project, screen]);
 
   // Preload media blobs into engine audio cache when opening a project
   const preloadProjectMedia = useCallback(async (proj: StudioProject) => {
@@ -874,12 +942,17 @@ export default function App() {
     if (activeSub && activeSub.id !== lastSpokenSubRef.current && activeSub.text.trim()) {
       lastSpokenSubRef.current = activeSub.id;
       window.speechSynthesis.cancel();
+      const speaker = activeSub.speakerId
+        ? project.characters.find((c) => c.id === activeSub.speakerId)
+        : undefined;
+      const vp = speaker?.voiceProfile;
       const utter = new SpeechSynthesisUtterance(activeSub.text);
       utter.lang = 'fr-FR';
-      utter.rate = 1.05;
+      utter.rate = vp?.rate ?? 1.04;
+      utter.pitch = vp?.pitch ?? 1.0;
       window.speechSynthesis.speak(utter);
     }
-  }, [currentTime, playing, project.scenes, project.speechEnabled, project.subtitles]);
+  }, [currentTime, playing, project.characters, project.scenes, project.speechEnabled, project.subtitles]);
 
   const handleSelectCharacter = useCallback((id: string | null) => {
     if (id) {
@@ -988,9 +1061,9 @@ export default function App() {
   const handleGoHome = async () => {
     engineRef.current?.setPlaying(false);
     setPlaying(false);
-    if (authUser) {
+    if (activeOwnerId) {
       try {
-        await persistActiveProject(authUser.id);
+        await persistActiveProject(activeOwnerId);
       } catch (error) {
         setSyncStatus('error');
         setSyncError(error instanceof Error ? error.message : 'La sauvegarde locale a échoué.');
@@ -1002,7 +1075,7 @@ export default function App() {
   };
 
   const handleSignOut = async () => {
-    if (!supabaseClient) return;
+    if (!AUTH_ENABLED || !supabaseClient) return;
     if (authUser && screen === 'studio') {
       try {
         await persistActiveProject(authUser.id);
@@ -1036,10 +1109,10 @@ export default function App() {
   };
 
   const handleCreateProject = async (title: string, format: AspectFormat, templateId: string) => {
-    if (!authUser) return;
+    if (!activeOwnerId) return;
     const created = createNewProjectFromScratch(title, format, templateId);
     try {
-      await saveProject(created, authUser.id);
+      await saveProject(created, activeOwnerId);
     } catch (error) {
       setSyncStatus('error');
       setSyncError(error instanceof Error ? error.message : 'Impossible de sauvegarder le projet localement.');
@@ -1051,7 +1124,7 @@ export default function App() {
   };
 
   const handleDuplicateProject = async (proj: StudioProject) => {
-    if (!authUser) return;
+    if (!activeOwnerId) return;
     const now = Date.now();
     const copy: StudioProject = {
       ...JSON.parse(JSON.stringify(proj)),
@@ -1061,7 +1134,7 @@ export default function App() {
       updatedAt: now,
     };
     try {
-      await saveProject(copy, authUser.id);
+      await saveProject(copy, activeOwnerId);
     } catch (error) {
       setSyncStatus('error');
       setSyncError(error instanceof Error ? error.message : 'Impossible de sauvegarder la copie localement.');
@@ -1069,10 +1142,12 @@ export default function App() {
     }
     setProjects((prev) => [copy, ...prev]);
     notify('Projet dupliqué.');
-    if (navigator.onLine) {
+    if (!AUTH_ENABLED) {
+      setSyncStatus('synced');
+    } else if (navigator.onLine) {
       try {
         setSyncStatus('syncing');
-        await pushProjectToCloud(authUser.id, copy);
+        await pushProjectToCloud(activeOwnerId, copy);
         setSyncStatus('synced');
         setSyncError('');
       } catch (error) {
@@ -1085,24 +1160,26 @@ export default function App() {
   };
 
   const handleDeleteProject = async (id: string) => {
-    if (!authUser) return;
+    if (!activeOwnerId) return;
     try {
-      await deleteProject(id, authUser.id);
+      await deleteProject(id, activeOwnerId);
     } catch (error) {
       setSyncStatus('error');
       setSyncError(error instanceof Error ? error.message : 'Impossible de supprimer le projet localement.');
       return;
     }
     setProjects((prev) => prev.filter((p) => p.id !== id));
-    if (navigator.onLine) void syncNow(authUser.id);
-    else setSyncStatus('offline');
+    if (AUTH_ENABLED) {
+      if (navigator.onLine) void syncNow(activeOwnerId);
+      else setSyncStatus('offline');
+    }
     notify('Projet supprimé.');
   };
 
   const handleImportJsonProject = (file: File) => {
     const reader = new FileReader();
     reader.onload = async () => {
-      if (!authUser) return;
+      if (!activeOwnerId) return;
       let parsed: StudioProject;
       try {
         parsed = hydrateProject(JSON.parse(String(reader.result)));
@@ -1112,7 +1189,7 @@ export default function App() {
         return;
       }
       try {
-        await saveProject(parsed, authUser.id);
+        await saveProject(parsed, activeOwnerId);
         setProjects((prev) => [parsed, ...prev]);
         openProject(parsed);
         notify('Projet JSON importé.');
@@ -1379,7 +1456,12 @@ export default function App() {
   };
 
   // Voiceover & Audio Clip handlers
-  const handleImportAudioClip = async (file: File, kind: 'music' | 'voiceover') => {
+  const handleImportAudioClip = async (
+    file: File,
+    kind: 'music' | 'voiceover',
+    scope: 'scene' | 'global' = kind === 'music' ? 'global' : 'scene',
+    speakerId?: string
+  ) => {
     const mediaId = `med-${Date.now()}`;
     const dur = await measureAudioDuration(file);
     await saveMediaBlob({
@@ -1392,17 +1474,24 @@ export default function App() {
     }).catch(() => undefined);
     await engineRef.current?.preloadMediaBlob(mediaId, file).catch(() => undefined);
 
-    const start = Number(Math.min(Math.max(0, sceneLocalTime), sceneDuration - 0.5).toFixed(2));
-    const end = Number(Math.min(sceneDuration, start + dur).toFixed(2));
+    const isGlobal = kind === 'music' && scope === 'global';
+    const maxDur = isGlobal ? project.duration : sceneDuration;
+    const baseTime = isGlobal ? Math.max(0, currentTime) : Math.max(0, sceneLocalTime);
+    const start = Number(Math.min(baseTime, Math.max(0, maxDur - 0.5)).toFixed(2));
+    const end = Number(Math.min(maxDur, start + dur).toFixed(2));
     const clip: AudioClip = {
       id: `aud-${Date.now()}`,
-      sceneId: activeScene?.id,
+      sceneId: isGlobal ? undefined : activeScene?.id,
+      scope: isGlobal ? 'global' : 'scene',
+      speakerId: kind === 'voiceover' ? speakerId || undefined : undefined,
       name: file.name.replace(/\.[^.]+$/, ''),
       kind,
       start,
       end: Math.max(start + 0.5, end),
       offset: 0,
       volume: kind === 'voiceover' ? 0.95 : 0.65,
+      fadeIn: isGlobal ? 0.35 : 0.05,
+      fadeOut: isGlobal ? 0.8 : 0.08,
       mediaId,
       color: kind === 'voiceover' ? '#14b8a6' : '#0ea5e9',
     };
@@ -1412,10 +1501,19 @@ export default function App() {
       audioClips: [...prev.audioClips, clip],
     }));
     setSelectedClip({ kind: 'audio', id: clip.id });
-    notify(`Audio « ${clip.name} » ajouté à la timeline.`);
+    notify(
+      isGlobal
+        ? `Musique globale « ${clip.name} » ajoutée au montage.`
+        : `Audio « ${clip.name} » ajouté à la scène.`
+    );
   };
 
-  const handleSaveRecordedVoiceover = async (blob: Blob, dur: number, startAt: number) => {
+  const handleSaveRecordedVoiceover = async (
+    blob: Blob,
+    dur: number,
+    startAt: number,
+    speakerId?: string
+  ) => {
     const mediaId = `vo-${Date.now()}`;
     await saveMediaBlob({
       id: mediaId,
@@ -1429,15 +1527,22 @@ export default function App() {
 
     const start = Number(Math.max(0, Math.min(sceneDuration - 0.5, startAt)).toFixed(2));
     const end = Number(Math.min(sceneDuration, start + dur).toFixed(2));
+    const speakerName = speakerId
+      ? project.characters.find((c) => c.id === speakerId)?.name
+      : undefined;
     const clip: AudioClip = {
       id: `aud-${Date.now()}`,
       sceneId: activeScene?.id,
-      name: `Voix off (${start}s)`,
+      scope: 'scene',
+      speakerId: speakerId || undefined,
+      name: speakerName ? `Voix ${speakerName} (${start}s)` : `Voix off (${start}s)`,
       kind: 'voiceover',
       start,
       end: Math.min(sceneDuration, Math.max(start + 0.6, end)),
       offset: 0,
       volume: 1.0,
+      fadeIn: 0.04,
+      fadeOut: 0.08,
       mediaId,
       color: '#14b8a6',
     };
@@ -1447,7 +1552,7 @@ export default function App() {
       audioClips: [...prev.audioClips, clip],
     }));
     setSelectedClip({ kind: 'audio', id: clip.id });
-    notify('Voix off enregistrée et placée sur la timeline.');
+    notify('Voix off enregistrée et liée à la synchronisation des lèvres.');
   };
 
   const handleGenerateAutoSubtitles = (script: string, speakerId: string, startAt: number) => {
@@ -1487,15 +1592,18 @@ export default function App() {
     notify(`${generated.length} sous-titres karaoké générés.`);
   };
 
-  const handlePreviewTts = (text: string) => {
+  const handlePreviewTts = (text: string, speakerId?: string) => {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
       notify('Synthèse vocale indisponible sur ce navigateur.');
       return;
     }
+    const speaker = speakerId ? project.characters.find((c) => c.id === speakerId) : undefined;
+    const vp = speaker?.voiceProfile;
     window.speechSynthesis.cancel();
     const utter = new SpeechSynthesisUtterance(text);
     utter.lang = 'fr-FR';
-    utter.rate = 1.02;
+    utter.rate = vp?.rate ?? 1.02;
+    utter.pitch = vp?.pitch ?? 1.0;
     window.speechSynthesis.speak(utter);
   };
 
@@ -1549,6 +1657,108 @@ export default function App() {
       setSelectedClip({ kind: 'scene', id: sc.id });
     }
     notify('Nouvelle scène collée à la suite.');
+  };
+
+  const addSceneFromPreviousEnd = () => {
+    const prevScene = project.scenes[project.scenes.length - 1];
+    const clonedStates: Record<string, SceneCharacterState> = {};
+    for (const c of project.characters) {
+      const baseState = { ...getSceneCharState(prevScene, c) };
+      // Carry forward end-of-scene action clip destination if present
+      const lastAction = [...c.actionClips]
+        .filter((a) => a.sceneId === prevScene?.id)
+        .sort((a, b) => b.end - a.end)[0];
+      if (lastAction) {
+        if (typeof lastAction.targetX === 'number') baseState.x = lastAction.targetX;
+        if (typeof lastAction.targetZ === 'number') baseState.z = lastAction.targetZ;
+        baseState.expression = lastAction.expression;
+        baseState.animation = 'idle';
+      }
+      clonedStates[c.id] = baseState;
+    }
+    const newId = `scene-${Date.now()}`;
+    const sc: SceneItem = {
+      id: newId,
+      name: `Scène ${project.scenes.length + 1} (suite)`,
+      start: 0,
+      end: 4.5,
+      scenePreset: prevScene?.scenePreset ?? project.scenePreset,
+      lighting: prevScene?.lighting ?? project.lighting,
+      weather: prevScene?.weather ?? project.weather,
+      transition: 'none',
+      transitionDuration: 0.35,
+      camera: prevScene?.camera ? { ...prevScene.camera } : { ...DEFAULT_SCENE_CAMERA },
+      busEnabled: prevScene?.busEnabled ?? project.busEnabled,
+      motoEnabled: prevScene?.motoEnabled ?? project.motoEnabled,
+      carEnabled: prevScene?.carEnabled ?? project.carEnabled,
+      crowdEnabled: prevScene?.crowdEnabled ?? project.crowdEnabled,
+      characterStates: clonedStates,
+    };
+    const clonedObjects = prevScene
+      ? project.sceneObjects
+          .filter((obj) => obj.sceneId === prevScene.id)
+          .map((obj) => ({ ...obj, id: `${obj.id}-${newId}`, sceneId: newId }))
+      : [];
+    commitProject((prev) => {
+      const packed = packScenesTight([...prev.scenes, sc]);
+      return {
+        ...prev,
+        duration: packed.duration,
+        scenes: packed.scenes,
+        sceneObjects: [...prev.sceneObjects, ...clonedObjects],
+      };
+    });
+    if (workspaceMode === 'scenes') {
+      setEditingSceneId(sc.id);
+      setSelectedClip(null);
+      engineRef.current?.seek(project.duration);
+    } else {
+      setSelectedClip({ kind: 'scene', id: sc.id });
+    }
+    notify('Nouvelle scène créée en raccord avec la fin précédente.');
+  };
+
+  const addCameraShotAtPlayhead = (presetType: CameraShotType = 'medium') => {
+    if (!activeScene) return;
+    const typeMeta = CAMERA_SHOT_TYPES.find((t) => t.id === presetType) ?? CAMERA_SHOT_TYPES[0];
+    const snap = engineRef.current?.getCameraSnapshot() ?? { ...DEFAULT_SCENE_CAMERA };
+    const existing = getSceneShots(project, activeScene.id);
+    const start = existing.length === 0 ? 0 : Math.max(0, Math.min(sceneDuration - 0.8, sceneLocalTime));
+    const end = existing.length === 0 ? sceneDuration : Math.min(sceneDuration, start + Math.max(1.5, sceneDuration * 0.35));
+    const shot = createShotFromPreset(
+      activeScene.id,
+      start,
+      end,
+      presetType,
+      `${typeMeta.short} ${existing.length + 1}`,
+      snap.position,
+      snap.target,
+      snap.fov || typeMeta.defaultFov,
+      selectedId || undefined
+    );
+    commitProject((prev) => {
+      const others = (prev.cameraShots || []).filter((s) => s.sceneId !== activeScene.id);
+      const nextSceneShots = packShotsTight([...existing, shot], sceneDuration);
+      return {
+        ...prev,
+        autoCamera: true,
+        cameraShots: [...others, ...nextSceneShots],
+      };
+    });
+    setSelectedClip({ kind: 'shot', id: shot.id });
+    notify(`Plan « ${shot.label} » ajouté.`);
+  };
+
+  const handleUpdateSceneVideoOverrides = (
+    sceneId: string,
+    overrides: SceneVideoOverrides | undefined
+  ) => {
+    commitProject((prev) => ({
+      ...prev,
+      scenes: prev.scenes.map((s) =>
+        s.id === sceneId ? { ...s, videoOverrides: overrides } : s
+      ),
+    }), false);
   };
 
   const addCameraKeyframeAtPlayhead = () => {
@@ -1637,12 +1847,15 @@ export default function App() {
     const clip: AudioClip = {
       id: `aud-${Date.now()}`,
       sceneId: activeScene?.id,
-      name: 'Groove Rumba',
+      scope: 'scene',
+      name: 'Ambiance scène',
       kind: 'music',
       start,
       end: Number(Math.min(sceneDuration, start + 4).toFixed(2)),
       offset: 0,
-      volume: 0.65,
+      volume: 0.55,
+      fadeIn: 0.2,
+      fadeOut: 0.4,
       color: '#0ea5e9',
     };
     commitProject((prev) => ({
@@ -1651,6 +1864,30 @@ export default function App() {
       audioClips: [...prev.audioClips, clip],
     }));
     setSelectedClip({ kind: 'audio', id: clip.id });
+  };
+
+  const addGlobalMusicClip = () => {
+    const clip: AudioClip = {
+      id: `aud-global-${Date.now()}`,
+      sceneId: undefined,
+      scope: 'global',
+      name: 'Groove Rumba (Global)',
+      kind: 'music',
+      start: 0,
+      end: project.duration,
+      offset: 0,
+      volume: 0.55,
+      fadeIn: 0.4,
+      fadeOut: 0.85,
+      color: '#0ea5e9',
+    };
+    commitProject((prev) => ({
+      ...prev,
+      audioEnabled: true,
+      audioClips: [...prev.audioClips, clip],
+    }));
+    setSelectedClip({ kind: 'audio', id: clip.id });
+    notify('Musique globale ajoutée sur tout le montage.');
   };
 
   const handleSplitClip = useCallback(() => {
@@ -1729,8 +1966,32 @@ export default function App() {
         }),
       }));
       notify('Action coupée.');
+    } else if (selectedClip.kind === 'shot' && activeScene) {
+      commitProject((prev) => {
+        const shots = getSceneShots(prev, activeScene.id);
+        const target = shots.find((s) => s.id === selectedClip.id);
+        if (!target) return prev;
+        const cut =
+          t > target.start + 0.6 && t < target.end - 0.6
+            ? t
+            : Number(((target.start + target.end) / 2).toFixed(2));
+        const left: CameraShot = { ...target, end: cut };
+        const right: CameraShot = {
+          ...target,
+          id: `shot-${Date.now()}`,
+          label: `${target.label} B`,
+          start: cut,
+        };
+        const others = (prev.cameraShots || []).filter((s) => s.sceneId !== activeScene.id);
+        const packed = packShotsTight(
+          shots.flatMap((s) => (s.id === target.id ? [left, right] : [s])),
+          sceneDuration
+        );
+        return { ...prev, cameraShots: [...others, ...packed] };
+      });
+      notify('Plan caméra coupé en deux.');
     }
-  }, [commitProject, currentTime, notify, selectedClip, sceneLocalTime, workspaceMode]);
+  }, [activeScene, commitProject, currentTime, notify, sceneDuration, sceneLocalTime, selectedClip, workspaceMode]);
 
   const handleCopyClip = useCallback(() => {
     if (!selectedClip) return;
@@ -1750,6 +2011,9 @@ export default function App() {
     } else if (selectedClip.kind === 'vfx') {
       const item = (p.vfxClips || []).find((v) => v.id === selectedClip.id);
       if (item) setClipboard({ kind: 'vfx', payload: JSON.parse(JSON.stringify(item)) });
+    } else if (selectedClip.kind === 'shot') {
+      const item = (p.cameraShots || []).find((s) => s.id === selectedClip.id);
+      if (item) setClipboard({ kind: 'shot', payload: JSON.parse(JSON.stringify(item)) });
     } else if (selectedClip.kind === 'action') {
       const ch = p.characters.find((c) => c.id === selectedClip.charId);
       const item = ch?.actionClips.find((a) => a.id === selectedClip.id);
@@ -1815,6 +2079,23 @@ export default function App() {
       };
       commitProject((prev) => ({ ...prev, cameraKeyframes: [...prev.cameraKeyframes, next].sort((a, b) => a.time - b.time) }));
       setSelectedClip({ kind: 'camera', id: next.id });
+    } else if (clipboard.kind === 'shot' && activeScene) {
+      const base = clipboard.payload as CameraShot;
+      const span = Math.max(0.8, base.end - base.start);
+      const next: CameraShot = {
+        ...base,
+        id: `shot-${Date.now()}`,
+        sceneId: activeScene.id,
+        label: `${base.label} (collé)`,
+        start: t,
+        end: Number(Math.min(sceneDuration, t + span).toFixed(2)),
+      };
+      commitProject((prev) => {
+        const others = (prev.cameraShots || []).filter((s) => s.sceneId !== activeScene.id);
+        const packed = packShotsTight([...getSceneShots(prev, activeScene.id), next], sceneDuration);
+        return { ...prev, autoCamera: true, cameraShots: [...others, ...packed] };
+      });
+      setSelectedClip({ kind: 'shot', id: next.id });
     } else if (clipboard.kind === 'vfx') {
       const base = clipboard.payload as VfxClip;
       const span = Math.max(0.6, base.end - base.start);
@@ -1846,7 +2127,7 @@ export default function App() {
       setSelectedClip({ kind: 'action', charId: targetCharId, id: next.id });
     }
     notify('Clip collé au curseur.');
-  }, [activeScene?.id, clipboard, commitProject, currentTime, notify, sceneDuration, sceneLocalTime, selectedId, workspaceMode]);
+  }, [activeScene, clipboard, commitProject, currentTime, notify, sceneDuration, sceneLocalTime, selectedId, workspaceMode]);
 
   const handleDuplicateClip = useCallback(() => {
     if (!selectedClip) return;
@@ -1899,9 +2180,27 @@ export default function App() {
         };
       });
       setSelectedClip({ kind: 'scene', id: next.id });
+    } else if (selectedClip.kind === 'shot' && activeScene) {
+      const item = (p.cameraShots || []).find((s) => s.id === selectedClip.id);
+      if (!item) return;
+      const next: CameraShot = {
+        ...item,
+        id: `shot-${Date.now()}`,
+        label: `${item.label} (copie)`,
+      };
+      commitProject((prev) => {
+        const shots = getSceneShots(prev, activeScene.id);
+        const idx = shots.findIndex((s) => s.id === item.id);
+        const list = [...shots];
+        list.splice(idx >= 0 ? idx + 1 : list.length, 0, next);
+        const others = (prev.cameraShots || []).filter((s) => s.sceneId !== activeScene.id);
+        const packed = packShotsTight(list, sceneDuration);
+        return { ...prev, cameraShots: [...others, ...packed] };
+      });
+      setSelectedClip({ kind: 'shot', id: next.id });
     }
     notify('Clip dupliqué.');
-  }, [activeScene?.id, commitProject, handleCopyClip, notify, sceneDuration, selectedClip, workspaceMode]);
+  }, [activeScene, commitProject, handleCopyClip, notify, sceneDuration, selectedClip, workspaceMode]);
 
   const handleCenterClip = useCallback(() => {
     if (!selectedClip) return;
@@ -1960,22 +2259,25 @@ export default function App() {
           }),
         };
       }
-      return {
-        ...prev,
-        characters: prev.characters.map((c) =>
-          c.id === selectedClip.charId
-            ? {
-                ...c,
-                actionClips: c.actionClips.map((a) => {
-                  if (a.id !== selectedClip.id) return a;
-                  const span = a.end - a.start;
-                  const start = Number(Math.max(0, (dur - span) / 2).toFixed(2));
-                  return { ...a, start, end: Number((start + span).toFixed(2)) };
-                }),
-              }
-            : c
-        ),
-      };
+      if (selectedClip.kind === 'action') {
+        return {
+          ...prev,
+          characters: prev.characters.map((c) =>
+            c.id === selectedClip.charId
+              ? {
+                  ...c,
+                  actionClips: c.actionClips.map((a) => {
+                    if (a.id !== selectedClip.id) return a;
+                    const span = a.end - a.start;
+                    const start = Number(Math.max(0, (dur - span) / 2).toFixed(2));
+                    return { ...a, start, end: Number((start + span).toFixed(2)) };
+                  }),
+                }
+              : c
+          ),
+        };
+      }
+      return prev;
     });
     notify('Clip centré sur la timeline.');
   }, [activeScene?.id, commitProject, notify, sceneDuration, selectedClip, workspaceMode]);
@@ -1991,8 +2293,11 @@ export default function App() {
           duration: packed.duration,
           scenes: packed.scenes,
           cameraKeyframes: prev.cameraKeyframes.filter((keyframe) => keyframe.sceneId !== selectedClip.id),
+          cameraShots: (prev.cameraShots || []).filter((shot) => shot.sceneId !== selectedClip.id),
           subtitles: prev.subtitles.filter((subtitle) => subtitle.sceneId !== selectedClip.id),
-          audioClips: prev.audioClips.filter((clip) => clip.sceneId !== selectedClip.id),
+          audioClips: prev.audioClips.filter(
+            (clip) => isGlobalAudioClip(clip) || clip.sceneId !== selectedClip.id
+          ),
           vfxClips: prev.vfxClips.filter((clip) => clip.sceneId !== selectedClip.id),
           sceneObjects: prev.sceneObjects.filter((object) => object.sceneId !== selectedClip.id),
           characters: prev.characters.map((character) => ({
@@ -2000,6 +2305,19 @@ export default function App() {
             actionClips: character.actionClips.filter((clip) => clip.sceneId !== selectedClip.id),
           })),
         };
+      }
+      if (selectedClip.kind === 'shot') {
+        const target = (prev.cameraShots || []).find((s) => s.id === selectedClip.id);
+        const remaining = (prev.cameraShots || []).filter((s) => s.id !== selectedClip.id);
+        if (!target) return { ...prev, cameraShots: remaining };
+        const others = remaining.filter((s) => s.sceneId !== target.sceneId);
+        const sceneObj = prev.scenes.find((s) => s.id === target.sceneId);
+        const dur = sceneObj ? Math.max(1, sceneObj.end - sceneObj.start) : 4;
+        const repacked = packShotsTight(
+          remaining.filter((s) => s.sceneId === target.sceneId),
+          dur
+        );
+        return { ...prev, cameraShots: [...others, ...repacked] };
       }
       if (selectedClip.kind === 'subtitle') {
         return { ...prev, subtitles: prev.subtitles.filter((s) => s.id !== selectedClip.id) };
@@ -2027,6 +2345,9 @@ export default function App() {
 
   const handleMoveClip = useCallback((clip: TimelineClipRef, newStart: number) => {
     setProject((prev) => {
+      if (!dragHistorySnapshotRef.current) {
+        dragHistorySnapshotRef.current = prev;
+      }
       const dur = workspaceMode === 'scenes' ? sceneDuration : prev.duration;
       if (clip.kind === 'scene') {
         // Reorder dragged scene smoothly among neighbors and re-pack tightly with zero gaps
@@ -2051,6 +2372,27 @@ export default function App() {
           scenes: packed.scenes,
         };
       }
+      if (clip.kind === 'shot' && activeScene) {
+        const shots = getSceneShots(prev, activeScene.id);
+        const idx = shots.findIndex((s) => s.id === clip.id);
+        if (idx === -1) return prev;
+        const moving = shots[idx];
+        const span = Math.max(0.6, moving.end - moving.start);
+        const dragCenter = newStart + span / 2;
+        const others = shots.filter((s) => s.id !== clip.id);
+        let insertIdx = 0;
+        for (let i = 0; i < others.length; i++) {
+          const mid = (others[i].start + others[i].end) / 2;
+          if (dragCenter > mid) insertIdx = i + 1;
+        }
+        if (insertIdx === idx) return prev;
+        others.splice(insertIdx, 0, moving);
+        const otherSceneShots = (prev.cameraShots || []).filter((s) => s.sceneId !== activeScene.id);
+        return {
+          ...prev,
+          cameraShots: [...otherSceneShots, ...packShotsTight(others, sceneDuration)],
+        };
+      }
       if (clip.kind === 'subtitle') {
         return {
           ...prev,
@@ -2067,9 +2409,10 @@ export default function App() {
           ...prev,
           audioClips: prev.audioClips.map((a) => {
             if (a.id !== clip.id) return a;
+            const maxDur = isGlobalAudioClip(a) ? prev.duration : dur;
             const span = Math.max(0.4, a.end - a.start);
-            const start = Math.max(0, Math.min(dur - 0.4, newStart));
-            return { ...a, start, end: Number(Math.min(dur, start + span).toFixed(2)) };
+            const start = Math.max(0, Math.min(maxDur - 0.4, newStart));
+            return { ...a, start, end: Number(Math.min(maxDur, start + span).toFixed(2)) };
           }),
         };
       }
@@ -2092,34 +2435,39 @@ export default function App() {
           }),
         };
       }
-      return {
-        ...prev,
-        characters: prev.characters.map((c) =>
-          c.id === clip.charId
-            ? {
-                ...c,
-                actionClips: c.actionClips.map((a) => {
-                  if (a.id !== clip.id) return a;
-                  const span = Math.max(0.4, a.end - a.start);
-                  const start = Math.max(0, Math.min(dur - 0.4, newStart));
-                  return { ...a, start, end: Number(Math.min(dur, start + span).toFixed(2)) };
-                }),
-              }
-            : c
-        ),
-      };
+      if (clip.kind === 'action') {
+        return {
+          ...prev,
+          characters: prev.characters.map((c) =>
+            c.id === clip.charId
+              ? {
+                  ...c,
+                  actionClips: c.actionClips.map((a) => {
+                    if (a.id !== clip.id) return a;
+                    const span = Math.max(0.4, a.end - a.start);
+                    const start = Math.max(0, Math.min(dur - 0.4, newStart));
+                    return { ...a, start, end: Number(Math.min(dur, start + span).toFixed(2)) };
+                  }),
+                }
+              : c
+          ),
+        };
+      }
+      return prev;
     });
-  }, [sceneDuration, workspaceMode]);
+  }, [activeScene, sceneDuration, workspaceMode]);
 
   const handleResizeClip = useCallback((clip: TimelineClipRef, newStart: number, newEnd: number) => {
     setProject((prev) => {
+      if (!dragHistorySnapshotRef.current) {
+        dragHistorySnapshotRef.current = prev;
+      }
       const dur = workspaceMode === 'scenes' ? sceneDuration : prev.duration;
       if (clip.kind === 'scene') {
         const list = prev.scenes.map((s) => ({ ...s }));
         const idx = list.findIndex((s) => s.id === clip.id);
         if (idx === -1) return prev;
         const curr = list[idx];
-        // Left-edge drag on scene[i > 0]: slide the seam between scene[i-1] and scene[i]
         if (Math.abs(newStart - curr.start) > 0.01 && idx > 0) {
           const prevScene = list[idx - 1];
           const clampedSeam = Number(
@@ -2134,7 +2482,6 @@ export default function App() {
             scenes: packed.scenes,
           };
         }
-        // Right-edge drag: resize scene duration & keep all subsequent scenes glued tightly
         const nextSpan = Math.max(1.0, Number((newEnd - curr.start).toFixed(2)));
         curr.end = Number((curr.start + nextSpan).toFixed(2));
         const packed = packScenesTight(list);
@@ -2142,6 +2489,32 @@ export default function App() {
           ...prev,
           duration: packed.duration,
           scenes: packed.scenes,
+        };
+      }
+      if (clip.kind === 'shot' && activeScene) {
+        const list = getSceneShots(prev, activeScene.id).map((s) => ({ ...s }));
+        const idx = list.findIndex((s) => s.id === clip.id);
+        if (idx === -1) return prev;
+        const curr = list[idx];
+        if (Math.abs(newStart - curr.start) > 0.01 && idx > 0) {
+          const prevShot = list[idx - 1];
+          const clampedSeam = Number(
+            Math.max(prevShot.start + 0.6, Math.min(curr.end - 0.6, newStart)).toFixed(2)
+          );
+          prevShot.end = clampedSeam;
+          curr.start = clampedSeam;
+        } else if (idx < list.length - 1) {
+          const nextShot = list[idx + 1];
+          const clampedSeam = Number(
+            Math.max(curr.start + 0.6, Math.min(nextShot.end - 0.6, newEnd)).toFixed(2)
+          );
+          curr.end = clampedSeam;
+          nextShot.start = clampedSeam;
+        }
+        const others = (prev.cameraShots || []).filter((s) => s.sceneId !== activeScene.id);
+        return {
+          ...prev,
+          cameraShots: [...others, ...packShotsTight(list, sceneDuration)],
         };
       }
       if (clip.kind === 'subtitle') {
@@ -2161,15 +2534,15 @@ export default function App() {
       if (clip.kind === 'audio') {
         return {
           ...prev,
-          audioClips: prev.audioClips.map((a) =>
-            a.id === clip.id
-              ? {
-                  ...a,
-                  start: Number(Math.max(0, Math.min(dur - 0.4, newStart)).toFixed(2)),
-                  end: Number(Math.min(dur, Math.max(newStart + 0.4, newEnd)).toFixed(2)),
-                }
-              : a
-          ),
+          audioClips: prev.audioClips.map((a) => {
+            if (a.id !== clip.id) return a;
+            const maxDur = isGlobalAudioClip(a) ? prev.duration : dur;
+            return {
+              ...a,
+              start: Number(Math.max(0, Math.min(maxDur - 0.4, newStart)).toFixed(2)),
+              end: Number(Math.min(maxDur, Math.max(newStart + 0.4, newEnd)).toFixed(2)),
+            };
+          }),
         };
       }
       if (clip.kind === 'vfx') {
@@ -2209,7 +2582,15 @@ export default function App() {
       }
       return prev;
     });
-  }, [sceneDuration, workspaceMode]);
+  }, [activeScene, sceneDuration, workspaceMode]);
+
+  const handleCommitDragHistory = useCallback(() => {
+    const snap = dragHistorySnapshotRef.current;
+    if (!snap) return;
+    dragHistorySnapshotRef.current = null;
+    setHistoryPast((past) => [...past.slice(-24), snap]);
+    setHistoryFuture([]);
+  }, []);
 
   const handleUpdateSceneTransition = useCallback(
     (sceneId: string, transition: TransitionType, transitionDuration: number) => {
@@ -2435,7 +2816,7 @@ export default function App() {
     setPlaying(false);
   };
 
-  if (!authReady) {
+  if (AUTH_ENABLED && !authReady) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#0B0D11] text-sm text-white/60">
         Vérification de la session…
@@ -2443,9 +2824,9 @@ export default function App() {
     );
   }
 
-  if (!authUser) return <AuthPage initialError={authError} />;
+  if (AUTH_ENABLED && !authUser) return <AuthPage initialError={authError} />;
 
-  if (!dbReady || loadedUserId !== authUser.id) {
+  if (!dbReady || loadedUserId !== activeOwnerId) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#0B0D11] text-sm text-white/60">
         Chargement des projets…
@@ -2461,7 +2842,8 @@ export default function App() {
           projects={projects}
           savedCharacters={savedCharacters}
           savedAssets={savedAssets}
-          userEmail={authUser.email ?? ''}
+          userEmail={authUser?.email ?? ''}
+          authEnabled={AUTH_ENABLED}
           syncStatus={syncStatus}
           syncError={syncError}
           onOpenProject={openProject}
@@ -2486,7 +2868,16 @@ export default function App() {
   }
 
   // Active selected clip objects for the Right Inspector
-  const selScene = workspaceMode === 'scenes' ? activeScene : undefined;
+  const selScene =
+    selectedClip?.kind === 'scene'
+      ? project.scenes.find((s) => s.id === selectedClip.id)
+      : workspaceMode === 'scenes'
+      ? activeScene
+      : undefined;
+  const selShot =
+    selectedClip?.kind === 'shot'
+      ? (project.cameraShots || []).find((s) => s.id === selectedClip.id)
+      : undefined;
   const selSub =
     selectedClip?.kind === 'subtitle'
       ? project.subtitles.find((s) => s.id === selectedClip.id)
@@ -2519,16 +2910,21 @@ export default function App() {
         ...project,
         duration: sceneDuration,
         scenes: [],
-        characters: project.characters.map((character) => ({
-          ...character,
-          actionClips: character.actionClips.filter((clip) => clip.sceneId === activeScene.id),
-        })),
+        characters: project.characters
+          .filter((character) => getSceneCharState(activeScene, character).visible)
+          .map((character) => ({
+            ...character,
+            actionClips: character.actionClips.filter((clip) => clip.sceneId === activeScene.id),
+          })),
         subtitles: project.subtitles.filter((subtitle) => subtitle.sceneId === activeScene.id),
-        audioClips: project.audioClips.filter((clip) => clip.sceneId === activeScene.id),
+        audioClips: project.audioClips.filter(
+          (clip) => !isGlobalAudioClip(clip) && clip.sceneId === activeScene.id
+        ),
         vfxClips: project.vfxClips.filter((clip) => clip.sceneId === activeScene.id),
         cameraKeyframes: project.cameraKeyframes.filter(
           (keyframe) => keyframe.sceneId === activeScene.id
         ),
+        cameraShots: getSceneShots(project, activeScene.id),
       }
     : project;
 
@@ -2651,8 +3047,20 @@ export default function App() {
           <button
             type="button"
             onClick={() =>
-              commitProject((p) => ({ ...p, format: p.format === '9:16' ? '16:9' : '9:16' }), false)
+              commitProject(
+                (p) => ({
+                  ...p,
+                  format:
+                    p.format === '9:16'
+                      ? '16:9'
+                      : p.format === '16:9'
+                      ? '1:1'
+                      : '9:16',
+                }),
+                false
+              )
             }
+            title="Changer le format vidéo (9:16 / 16:9 / 1:1)"
             className="h-8 rounded-lg border border-white/10 bg-white/[0.04] px-2.5 font-mono text-[11px] font-semibold text-white/85 hover:bg-white/[0.1] cursor-pointer"
           >
             {project.format}
@@ -2660,36 +3068,40 @@ export default function App() {
 
           <PWAInstallButton compact />
 
-          <span
-            title={syncError || undefined}
-            className={`hidden xl:inline-flex h-8 items-center rounded-lg border px-2 text-[10px] ${
-              syncStatus === 'error'
-                ? 'border-red-400/25 text-red-200'
-                : syncStatus === 'offline'
-                ? 'border-amber-400/25 text-amber-200'
-                : syncStatus === 'syncing'
-                ? 'border-sky-400/25 text-sky-200'
-                : 'border-emerald-400/25 text-emerald-200'
-            }`}
-          >
-            {syncStatus === 'error'
-              ? 'Sync en erreur'
-              : syncStatus === 'offline'
-              ? 'Hors ligne'
-              : syncStatus === 'syncing'
-              ? 'Synchronisation…'
-              : 'Synchronisé'}
-          </span>
+          {AUTH_ENABLED && (
+            <>
+              <span
+                title={syncError || undefined}
+                className={`hidden xl:inline-flex h-8 items-center rounded-lg border px-2 text-[10px] ${
+                  syncStatus === 'error'
+                    ? 'border-red-400/25 text-red-200'
+                    : syncStatus === 'offline'
+                    ? 'border-amber-400/25 text-amber-200'
+                    : syncStatus === 'syncing'
+                    ? 'border-sky-400/25 text-sky-200'
+                    : 'border-emerald-400/25 text-emerald-200'
+                }`}
+              >
+                {syncStatus === 'error'
+                  ? 'Sync en erreur'
+                  : syncStatus === 'offline'
+                  ? 'Hors ligne'
+                  : syncStatus === 'syncing'
+                  ? 'Synchronisation…'
+                  : 'Synchronisé'}
+              </span>
 
-          <button
-            type="button"
-            onClick={() => void handleSignOut()}
-            title={`Se déconnecter (${authUser.email ?? ''})`}
-            aria-label="Se déconnecter"
-            className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 bg-white/[0.04] text-white/75 hover:text-white cursor-pointer"
-          >
-            <LogOut className="h-3.5 w-3.5" />
-          </button>
+              <button
+                type="button"
+                onClick={() => void handleSignOut()}
+                title={`Se déconnecter (${authUser?.email ?? ''})`}
+                aria-label="Se déconnecter"
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 bg-white/[0.04] text-white/75 hover:text-white cursor-pointer"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+              </button>
+            </>
+          )}
 
           <button
             type="button"
@@ -2794,18 +3206,84 @@ export default function App() {
             />
           )}
           {workspaceMode === 'montage' && (
-            <div className="flex h-full flex-col gap-3 p-3 text-xs">
+            <div className="flex h-full flex-col gap-3 overflow-y-auto studio-scroll p-3 text-xs">
               <span className="font-semibold text-white">Montage vidéo</span>
               <p className="text-[11px] leading-relaxed text-white/50">
-                Cette timeline assemble uniquement les scènes. Déplacez ou coupez les clips, puis réglez les transitions aux jonctions.
+                Assemblez les scènes, ajustez les transitions et étalonnez chaque plan individuellement.
               </p>
-              <button
-                type="button"
-                onClick={addSceneAtPlayhead}
-                className="inline-flex items-center justify-center gap-1 rounded bg-amber-500/20 px-2 py-1.5 text-[11px] font-semibold text-amber-300 hover:bg-amber-500/30 cursor-pointer"
-              >
-                <Plus className="h-3 w-3" /> Ajouter une scène
-              </button>
+              <div className="grid grid-cols-1 gap-1.5">
+                <button
+                  type="button"
+                  onClick={addSceneAtPlayhead}
+                  className="inline-flex items-center justify-center gap-1 rounded bg-amber-500/20 px-2 py-1.5 text-[11px] font-semibold text-amber-300 hover:bg-amber-500/30 cursor-pointer"
+                >
+                  <Plus className="h-3 w-3" /> Ajouter une scène
+                </button>
+                <button
+                  type="button"
+                  onClick={addSceneFromPreviousEnd}
+                  className="inline-flex items-center justify-center gap-1 rounded border border-white/12 bg-white/[0.04] px-2 py-1.5 text-[11px] font-medium text-white/85 hover:bg-white/[0.08] cursor-pointer"
+                >
+                  Reprendre la fin précédente
+                </button>
+                <button
+                  type="button"
+                  onClick={addGlobalMusicClip}
+                  className="inline-flex items-center justify-center gap-1 rounded border border-sky-400/30 bg-sky-500/15 px-2 py-1.5 text-[11px] font-medium text-sky-200 hover:bg-sky-500/25 cursor-pointer"
+                >
+                  Ajouter musique globale
+                </button>
+              </div>
+
+              <label className="flex items-center justify-between rounded-lg border border-white/10 bg-black/25 px-2.5 py-2 text-[11px] text-white/80 cursor-pointer">
+                <span>Baisser musique sous les voix</span>
+                <input
+                  type="checkbox"
+                  checked={project.musicDuckingEnabled !== false}
+                  onChange={(e) =>
+                    commitProject((p) => ({ ...p, musicDuckingEnabled: e.target.checked }), false)
+                  }
+                  className="accent-sky-400"
+                />
+              </label>
+
+              <div className="border-t border-white/10 pt-2.5 space-y-1.5">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-white/45">
+                  Scènes ({project.scenes.length})
+                </div>
+                {project.scenes.map((scene, index) => {
+                  const selected = selectedClip?.kind === 'scene' && selectedClip.id === scene.id;
+                  const ov = hasSceneVideoOverride(scene);
+                  return (
+                    <button
+                      key={`m-${scene.id}`}
+                      type="button"
+                      onClick={() => {
+                        setSelectedClip({ kind: 'scene', id: scene.id });
+                        engineRef.current?.seek(scene.start);
+                      }}
+                      className={`w-full rounded-lg border px-2.5 py-1.5 text-left cursor-pointer ${
+                        selected
+                          ? 'border-amber-400/70 bg-amber-500/15 text-white'
+                          : 'border-white/10 bg-white/[0.025] text-white/75 hover:bg-white/[0.06]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="truncate font-semibold">{index + 1}. {scene.name}</span>
+                        {ov && (
+                          <span
+                            title="Filtre spécifique"
+                            className="h-2 w-2 shrink-0 rounded-full bg-sky-300"
+                          />
+                        )}
+                      </div>
+                      <span className="mt-0.5 block font-mono text-[10px] text-white/45">
+                        {(scene.end - scene.start).toFixed(1)} s · {TRANSITION_OPTIONS.find((t) => t.id === scene.transition)?.label || 'Coupe sèche'}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           )}
           {workspaceMode === 'scenes' && (
@@ -2850,8 +3328,31 @@ export default function App() {
                 })}
               </div>
               {activeScene && (
-                <div className="border-t border-white/10 pt-3">
-                    <div className="mb-2 text-[11px] font-medium text-white/70">Cadrages rapides</div>
+                <div className="border-t border-white/10 pt-3 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-medium text-white/70">Plans caméra</span>
+                    <button
+                      type="button"
+                      onClick={() => addCameraShotAtPlayhead('medium')}
+                      className="inline-flex items-center gap-1 rounded bg-indigo-500/25 px-2 py-1 text-[10px] font-semibold text-indigo-200 hover:bg-indigo-500/35 cursor-pointer"
+                    >
+                      <Plus className="h-3 w-3" /> Nouveau plan
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1">
+                    {CAMERA_SHOT_TYPES.slice(0, 6).map((st) => (
+                      <button
+                        key={st.id}
+                        type="button"
+                        onClick={() => addCameraShotAtPlayhead(st.id)}
+                        className="rounded border border-white/10 bg-white/[0.03] px-2 py-1 text-[10px] text-white/75 hover:border-indigo-400/50 hover:bg-indigo-500/15 hover:text-white cursor-pointer truncate"
+                      >
+                        + {st.short}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="pt-1 border-t border-white/8">
+                    <div className="mb-1.5 text-[11px] font-medium text-white/70">Cadrages rapides</div>
                     <div className="grid grid-cols-2 gap-1.5">
                       {CAMERA_PRESETS.map((preset) => (
                         <button
@@ -2871,6 +3372,7 @@ export default function App() {
                       ))}
                     </div>
                   </div>
+                </div>
               )}
             </div>
           )}
@@ -3093,7 +3595,9 @@ export default function App() {
           {workspaceMode === 'effects' && (
             <EffectsPanel
               project={project}
+              activeScene={activeScene}
               onUpdate={(patch) => commitProject((p) => ({ ...p, ...patch }), false)}
+              onUpdateSceneVideoOverrides={handleUpdateSceneVideoOverrides}
               onPreviewSfx={(sfxId) => engineRef.current?.previewSfx(sfxId)}
               onAddSfxClip={handleAddSfxClip}
               onAddVfxClip={handleAddVfxClip}
@@ -3222,6 +3726,8 @@ export default function App() {
               isRenderMode
                 ? project.format === '9:16'
                   ? { aspectRatio: '9 / 16', height: 'calc(100% - 62px)', maxWidth: '100%' }
+                  : project.format === '1:1'
+                  ? { aspectRatio: '1 / 1', height: 'calc(100% - 62px)', maxWidth: '100%' }
                   : { aspectRatio: '16 / 9', width: '100%', maxHeight: 'calc(100% - 62px)' }
                 : undefined
             }
@@ -3727,6 +4233,112 @@ export default function App() {
                   })}
                 </div>
               </div>
+
+              {/* Per-Scene Video Grading & Transition Overrides */}
+              {(() => {
+                const eff = resolveEffectiveVisualSettings(project, selScene);
+                const patchOv = (patch: SceneVideoOverrides) =>
+                  handleUpdateSceneVideoOverrides(selScene.id, {
+                    ...(selScene.videoOverrides ?? {}),
+                    ...patch,
+                  });
+                return (
+                  <div className="space-y-2.5 pt-2 border-t border-white/10">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-medium text-sky-300">
+                        Étalonnage vidéo (scène)
+                      </span>
+                      {hasSceneVideoOverride(selScene) && (
+                        <button
+                          type="button"
+                          onClick={() => handleUpdateSceneVideoOverrides(selScene.id, undefined)}
+                          className="text-[10px] text-white/50 hover:text-amber-300 cursor-pointer"
+                        >
+                          Hériter global
+                        </button>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-3 gap-1">
+                      {FILTER_OPTIONS.map((f) => (
+                        <button
+                          key={f.id}
+                          type="button"
+                          onClick={() => patchOv({ filterPreset: f.id })}
+                          className={`rounded border px-1.5 py-1 text-[10px] cursor-pointer truncate ${
+                            eff.filterPreset === f.id
+                              ? 'border-sky-400 bg-sky-500/20 text-sky-200'
+                              : 'border-white/10 bg-white/[0.03] text-white/70'
+                          }`}
+                        >
+                          {f.label}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <div className="flex justify-between text-[9.5px] text-white/55">
+                          <span>Lumière</span>
+                          <span className="font-mono">{Math.round(eff.brightness * 100)}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0.6}
+                          max={1.45}
+                          step={0.05}
+                          value={eff.brightness}
+                          onChange={(e) => patchOv({ brightness: Number(e.target.value) })}
+                          className="studio-slider w-full"
+                        />
+                      </div>
+                      <div>
+                        <div className="flex justify-between text-[9.5px] text-white/55">
+                          <span>Contraste</span>
+                          <span className="font-mono">{Math.round(eff.contrast * 100)}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0.65}
+                          max={1.5}
+                          step={0.05}
+                          value={eff.contrast}
+                          onChange={(e) => patchOv({ contrast: Number(e.target.value) })}
+                          className="studio-slider w-full"
+                        />
+                      </div>
+                      <div>
+                        <div className="flex justify-between text-[9.5px] text-white/55">
+                          <span>Saturation</span>
+                          <span className="font-mono">{Math.round(eff.saturation * 100)}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={1.65}
+                          step={0.05}
+                          value={eff.saturation}
+                          onChange={(e) => patchOv({ saturation: Number(e.target.value) })}
+                          className="studio-slider w-full"
+                        />
+                      </div>
+                      <div>
+                        <div className="flex justify-between text-[9.5px] text-white/55">
+                          <span>Vignette</span>
+                          <span className="font-mono">{Math.round(eff.vignette * 100)}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={0.85}
+                          step={0.05}
+                          value={eff.vignette}
+                          onChange={(e) => patchOv({ vignette: Number(e.target.value) })}
+                          className="studio-slider w-full"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           )}
 
@@ -3940,6 +4552,122 @@ export default function App() {
                   className="studio-slider w-full"
                 />
               </div>
+
+              <div className="space-y-2 border-t border-white/8 pt-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] text-white/60">Portée audio</span>
+                  <div className="flex rounded border border-white/10 bg-black/35 p-0.5 text-[10px]">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        commitProject((p) => ({
+                          ...p,
+                          audioClips: p.audioClips.map((a) =>
+                            a.id === selAudio.id
+                              ? { ...a, scope: 'scene', sceneId: a.sceneId ?? activeScene?.id }
+                              : a
+                          ),
+                        }))
+                      }
+                      className={`rounded px-2 py-0.5 cursor-pointer ${
+                        !isGlobalAudioClip(selAudio) ? 'bg-amber-500 text-[#111318] font-semibold' : 'text-white/60'
+                      }`}
+                    >
+                      Scène
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        commitProject((p) => ({
+                          ...p,
+                          audioClips: p.audioClips.map((a) =>
+                            a.id === selAudio.id
+                              ? { ...a, scope: 'global', sceneId: undefined }
+                              : a
+                          ),
+                        }))
+                      }
+                      className={`rounded px-2 py-0.5 cursor-pointer ${
+                        isGlobalAudioClip(selAudio) ? 'bg-sky-400 text-[#0b1018] font-semibold' : 'text-white/60'
+                      }`}
+                    >
+                      Globale
+                    </button>
+                  </div>
+                </div>
+
+                {selAudio.kind === 'voiceover' && (
+                  <div>
+                    <label className="mb-1 block text-[10px] text-white/55">
+                      Personnage qui parle (synchro lèvres)
+                    </label>
+                    <select
+                      value={selAudio.speakerId || ''}
+                      onChange={(e) =>
+                        commitProject((p) => ({
+                          ...p,
+                          audioClips: p.audioClips.map((a) =>
+                            a.id === selAudio.id ? { ...a, speakerId: e.target.value || undefined } : a
+                          ),
+                        }), false)
+                      }
+                      className="w-full rounded border border-white/12 bg-[#1A1E28] px-2 py-1.5 text-white"
+                    >
+                      <option value="">Narrateur (hors champ)</option>
+                      {project.characters.map((c) => (
+                        <option key={c.id} value={c.id}>{c.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <div className="flex justify-between text-[9.5px] text-white/55">
+                      <span>Fondu entrée</span>
+                      <span className="font-mono">{(selAudio.fadeIn ?? 0).toFixed(1)}s</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={2}
+                      step={0.05}
+                      value={selAudio.fadeIn ?? 0}
+                      onChange={(e) =>
+                        commitProject((p) => ({
+                          ...p,
+                          audioClips: p.audioClips.map((a) =>
+                            a.id === selAudio.id ? { ...a, fadeIn: Number(e.target.value) } : a
+                          ),
+                        }), false)
+                      }
+                      className="studio-slider w-full"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-[9.5px] text-white/55">
+                      <span>Fondu sortie</span>
+                      <span className="font-mono">{(selAudio.fadeOut ?? 0).toFixed(1)}s</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={2.5}
+                      step={0.05}
+                      value={selAudio.fadeOut ?? 0}
+                      onChange={(e) =>
+                        commitProject((p) => ({
+                          ...p,
+                          audioClips: p.audioClips.map((a) =>
+                            a.id === selAudio.id ? { ...a, fadeOut: Number(e.target.value) } : a
+                          ),
+                        }), false)
+                      }
+                      className="studio-slider w-full"
+                    />
+                  </div>
+                </div>
+              </div>
             </div>
           )}
 
@@ -4004,6 +4732,246 @@ export default function App() {
                 className="w-full rounded bg-violet-500/25 hover:bg-violet-500/35 py-2 text-xs font-semibold text-violet-100 cursor-pointer"
               >
                 Enregistrer la vue actuelle
+              </button>
+            </div>
+          )}
+
+          {/* Camera Shot (Plan) Inspector */}
+          {selShot && (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between border-b border-white/8 pb-2">
+                <span className="font-semibold text-indigo-300">Plan caméra</span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedClip(null)}
+                  className="text-[10px] text-white/50 hover:text-white cursor-pointer"
+                >
+                  Fermer
+                </button>
+              </div>
+              <input
+                type="text"
+                value={selShot.label}
+                onChange={(e) =>
+                  commitProject((p) => ({
+                    ...p,
+                    cameraShots: (p.cameraShots || []).map((s) =>
+                      s.id === selShot.id ? { ...s, label: e.target.value } : s
+                    ),
+                  }), false)
+                }
+                className="w-full rounded border border-white/12 bg-black/35 px-2 py-1.5 text-white"
+              />
+              <div>
+                <label className="mb-1 block text-[10px] text-white/55">Type de plan</label>
+                <div className="grid grid-cols-2 gap-1">
+                  {CAMERA_SHOT_TYPES.map((st) => (
+                    <button
+                      key={st.id}
+                      type="button"
+                      onClick={() =>
+                        commitProject((p) => ({
+                          ...p,
+                          cameraShots: (p.cameraShots || []).map((s) =>
+                            s.id === selShot.id
+                              ? { ...s, type: st.id, fov: st.defaultFov }
+                              : s
+                          ),
+                        }))
+                      }
+                      className={`rounded border px-1.5 py-1 text-[10px] cursor-pointer truncate ${
+                        selShot.type === st.id
+                          ? 'border-indigo-400 bg-indigo-500/25 text-indigo-100'
+                          : 'border-white/10 bg-white/[0.03] text-white/75'
+                      }`}
+                    >
+                      {st.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <label className="mb-1 block text-[10px] text-white/55">Cadrage / Suivi</label>
+                <div className="grid grid-cols-3 gap-1">
+                  {(
+                    [
+                      { id: 'fixed', label: 'Fixe' },
+                      { id: 'character', label: 'Acteur' },
+                      { id: 'duo', label: 'Duo' },
+                    ] as const
+                  ).map((tm) => (
+                    <button
+                      key={tm.id}
+                      type="button"
+                      onClick={() =>
+                        commitProject((p) => ({
+                          ...p,
+                          cameraShots: (p.cameraShots || []).map((s) =>
+                            s.id === selShot.id
+                              ? {
+                                  ...s,
+                                  targetMode: tm.id,
+                                  targetCharId: s.targetCharId || selectedId || p.characters[0]?.id,
+                                }
+                              : s
+                          ),
+                        }))
+                      }
+                      className={`rounded border py-1 text-[10px] cursor-pointer ${
+                        selShot.targetMode === tm.id
+                          ? 'border-indigo-400 bg-indigo-500/25 text-indigo-100'
+                          : 'border-white/10 bg-white/[0.03] text-white/70'
+                      }`}
+                    >
+                      {tm.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {selShot.targetMode !== 'fixed' && (
+                <div className="grid grid-cols-1 gap-2">
+                  <div>
+                    <label className="mb-0.5 block text-[10px] text-white/55">Sujet principal</label>
+                    <select
+                      value={selShot.targetCharId || ''}
+                      onChange={(e) =>
+                        commitProject((p) => ({
+                          ...p,
+                          cameraShots: (p.cameraShots || []).map((s) =>
+                            s.id === selShot.id ? { ...s, targetCharId: e.target.value || undefined } : s
+                          ),
+                        }), false)
+                      }
+                      className="w-full rounded border border-white/12 bg-[#1A1E28] px-2 py-1 text-[11px] text-white"
+                    >
+                      {project.characters.map((c) => (
+                        <option key={c.id} value={c.id}>{c.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                  {(selShot.targetMode === 'duo' || selShot.type === 'over_shoulder') && (
+                    <div>
+                      <label className="mb-0.5 block text-[10px] text-white/55">Second sujet</label>
+                      <select
+                        value={selShot.secondaryCharId || ''}
+                        onChange={(e) =>
+                          commitProject((p) => ({
+                            ...p,
+                            cameraShots: (p.cameraShots || []).map((s) =>
+                              s.id === selShot.id
+                                ? { ...s, secondaryCharId: e.target.value || undefined }
+                                : s
+                            ),
+                          }), false)
+                        }
+                        className="w-full rounded border border-white/12 bg-[#1A1E28] px-2 py-1 text-[11px] text-white"
+                      >
+                        <option value="">Automatique</option>
+                        {project.characters.map((c) => (
+                          <option key={c.id} value={c.id}>{c.name}</option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                </div>
+              )}
+              <div>
+                <label className="mb-1 block text-[10px] text-white/55">Mouvement</label>
+                <select
+                  value={selShot.move}
+                  onChange={(e) =>
+                    commitProject((p) => ({
+                      ...p,
+                      cameraShots: (p.cameraShots || []).map((s) =>
+                        s.id === selShot.id
+                          ? { ...s, move: e.target.value as CameraMoveType }
+                          : s
+                      ),
+                    }))
+                  }
+                  className="w-full rounded border border-white/12 bg-[#1A1E28] px-2 py-1.5 text-[11px] text-white"
+                >
+                  {CAMERA_MOVE_OPTIONS.map((m) => (
+                    <option key={m.id} value={m.id}>{m.label}</option>
+                  ))}
+                </select>
+              </div>
+              {selShot.move !== 'static' && (
+                <div>
+                  <div className="mb-1 flex justify-between text-[10px] text-white/55">
+                    <span>Intensité mouvement</span>
+                    <span className="font-mono">{Math.round((selShot.moveIntensity ?? 0.65) * 100)}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.2}
+                    max={1.5}
+                    step={0.05}
+                    value={selShot.moveIntensity ?? 0.65}
+                    onChange={(e) =>
+                      commitProject((p) => ({
+                        ...p,
+                        cameraShots: (p.cameraShots || []).map((s) =>
+                          s.id === selShot.id ? { ...s, moveIntensity: Number(e.target.value) } : s
+                        ),
+                      }), false)
+                    }
+                    className="studio-slider w-full"
+                  />
+                </div>
+              )}
+              <div>
+                <label className="mb-1 block text-[10px] text-white/55">Transition d’entrée</label>
+                <div className="grid grid-cols-3 gap-1">
+                  {(
+                    [
+                      { id: 'cut', label: 'Coupe' },
+                      { id: 'smooth', label: 'Fluide' },
+                      { id: 'fade', label: 'Fondu' },
+                    ] as const
+                  ).map((tr) => (
+                    <button
+                      key={tr.id}
+                      type="button"
+                      onClick={() =>
+                        commitProject((p) => ({
+                          ...p,
+                          cameraShots: (p.cameraShots || []).map((s) =>
+                            s.id === selShot.id
+                              ? { ...s, transitionIn: tr.id as CameraShotTransition }
+                              : s
+                          ),
+                        }))
+                      }
+                      className={`rounded border py-1 text-[10px] cursor-pointer ${
+                        selShot.transitionIn === tr.id
+                          ? 'border-indigo-400 bg-indigo-500/25 text-indigo-100'
+                          : 'border-white/10 bg-white/[0.03] text-white/70'
+                      }`}
+                    >
+                      {tr.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const snap = engineRef.current?.getCameraSnapshot();
+                  if (!snap) return;
+                  commitProject((p) => ({
+                    ...p,
+                    cameraShots: (p.cameraShots || []).map((s) =>
+                      s.id === selShot.id
+                        ? { ...s, ...snap, targetMode: 'fixed' }
+                        : s
+                    ),
+                  }));
+                  notify('Cadrage actuel capturé pour ce plan.');
+                }}
+                className="w-full rounded bg-indigo-500/25 hover:bg-indigo-500/35 py-2 text-xs font-semibold text-indigo-100 cursor-pointer"
+              >
+                Capturer le cadrage actuel
               </button>
             </div>
           )}
@@ -4202,7 +5170,7 @@ export default function App() {
             </div>
           )}
 
-          {!isModelingMode && !selScene && !selSub && !selAudio && !selCam && !selVfx && !selSceneObj && !selAction && selectedChar && (
+          {!isModelingMode && !selScene && !selShot && !selSub && !selAudio && !selCam && !selVfx && !selSceneObj && !selAction && selectedChar && (
             <div className="space-y-3">
               <div className="flex items-center justify-between border-b border-white/8 pb-2">
                 <span className="font-semibold text-white">Acteur · {selectedChar.name}</span>
@@ -4611,6 +5579,75 @@ export default function App() {
                   </div>
                 </div>
               </div>
+
+              {/* Character Voice Profile (TTS) */}
+              <div className="space-y-2 rounded-lg border border-white/8 bg-white/[0.02] p-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10.5px] font-semibold text-sky-300">Profil vocal (TTS)</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handlePreviewTts(
+                        `Bonjour, je suis ${selectedChar.name}.`,
+                        selectedChar.id
+                      )
+                    }
+                    className="rounded bg-sky-500/20 px-1.5 py-0.5 text-[9.5px] font-semibold text-sky-200 hover:bg-sky-500/30 cursor-pointer"
+                  >
+                    Tester
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <div className="flex justify-between text-[9.5px] text-white/50">
+                      <span>Hauteur</span>
+                      <span className="font-mono">{(selectedChar.voiceProfile?.pitch ?? 1).toFixed(2)}</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.65}
+                      max={1.5}
+                      step={0.05}
+                      value={selectedChar.voiceProfile?.pitch ?? 1}
+                      onChange={(e) => {
+                        const prevVp: CharacterVoiceProfile = selectedChar.voiceProfile ?? {
+                          pitch: 1,
+                          rate: 1.02,
+                          timbre: 'warm',
+                        };
+                        updateChar(selectedChar.id, {
+                          voiceProfile: { ...prevVp, pitch: Number(e.target.value) },
+                        });
+                      }}
+                      className="studio-slider w-full"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-[9.5px] text-white/50">
+                      <span>Vitesse</span>
+                      <span className="font-mono">{(selectedChar.voiceProfile?.rate ?? 1.02).toFixed(2)}</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.75}
+                      max={1.35}
+                      step={0.03}
+                      value={selectedChar.voiceProfile?.rate ?? 1.02}
+                      onChange={(e) => {
+                        const prevVp: CharacterVoiceProfile = selectedChar.voiceProfile ?? {
+                          pitch: 1,
+                          rate: 1.02,
+                          timbre: 'warm',
+                        };
+                        updateChar(selectedChar.id, {
+                          voiceProfile: { ...prevVp, rate: Number(e.target.value) },
+                        });
+                      }}
+                      className="studio-slider w-full"
+                    />
+                  </div>
+                </div>
+              </div>
             </div>
           )}
         </aside>
@@ -4696,13 +5733,17 @@ export default function App() {
         onDeleteClip={handleDeleteClip}
         onMoveClip={handleMoveClip}
         onResizeClip={handleResizeClip}
+        onCommitHistory={handleCommitDragHistory}
         onUpdateSceneTransition={handleUpdateSceneTransition}
         onTestTransition={handleTestTransition}
         onAddScene={addSceneAtPlayhead}
+        onAddSceneFromPrevEnd={addSceneFromPreviousEnd}
+        onAddCameraShot={() => addCameraShotAtPlayhead('medium')}
         onAddCameraKey={addCameraKeyframeAtPlayhead}
         onAddActionClip={addActionClipAtPlayhead}
         onAddSubtitle={addSubtitleAtPlayhead}
         onAddMusicPlaceholder={addProceduralMusicClip}
+        onAddGlobalMusic={addGlobalMusicClip}
         onAddVfxClip={() => handleAddVfxClip('confetti')}
         voiceRecording={voiceRecording}
       />
@@ -4713,6 +5754,8 @@ export default function App() {
         open={exportOpen}
         format={project.format}
         quality={project.exportQuality ?? '720p'}
+        fps={(project.exportFps ?? 30) as ExportFps}
+        bitrateQuality={(project.exportBitrateQuality ?? 'high') as ExportBitrateQuality}
         duration={project.duration}
         exporting={exporting}
         progress={exportProgress}
@@ -4720,6 +5763,10 @@ export default function App() {
         onClose={() => setExportOpen(false)}
         onChangeFormat={(fmt) => commitProject((p) => ({ ...p, format: fmt }), false)}
         onChangeQuality={(q) => commitProject((p) => ({ ...p, exportQuality: q }), false)}
+        onChangeFps={(fps) => commitProject((p) => ({ ...p, exportFps: fps }), false)}
+        onChangeBitrateQuality={(bitrateQuality) =>
+          commitProject((p) => ({ ...p, exportBitrateQuality: bitrateQuality }), false)
+        }
         onStartVideoExport={(preferMp4) => {
           setExportError(null);
           setExportProgress(0);
