@@ -62,6 +62,26 @@ export function AuthPage({ initialError = '' }: AuthPageProps) {
     }
   };
 
+  const handleResendConfirmation = async () => {
+    if (!supabaseClient || !email) return;
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const { error: authError } = await supabaseClient.auth.resend({
+        type: 'signup',
+        email,
+        options: { emailRedirectTo: window.location.href },
+      });
+      if (authError) throw authError;
+      setNotice('Un nouvel e-mail de confirmation a été envoyé.');
+    } catch (authError) {
+      setError(authError instanceof Error ? authError.message : 'Le renvoi de l’e-mail a échoué.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <main className="relative flex min-h-screen items-center justify-center overflow-hidden bg-[#0B0D11] px-4 py-10 text-[#F1F3F6]">
       <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,_rgba(245,158,11,0.16),_transparent_55%)]" />
@@ -139,6 +159,16 @@ export function AuthPage({ initialError = '' }: AuthPageProps) {
                 <p role="status" className="rounded-lg border border-emerald-400/25 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200">
                   {notice}
                 </p>
+              )}
+              {mode === 'sign-up' && notice && (
+                <button
+                  type="button"
+                  onClick={() => void handleResendConfirmation()}
+                  disabled={busy}
+                  className="w-full text-center text-xs text-amber-200 hover:text-amber-100 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  Renvoyer l’e-mail de confirmation
+                </button>
               )}
               <button
                 type="submit"
