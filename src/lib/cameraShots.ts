@@ -20,7 +20,7 @@ export const CAMERA_SHOT_TYPES: ShotPresetMeta[] = [
   { id: 'medium', label: 'Plan moyen', short: 'Moyen', color: '#8b5cf6', defaultMove: 'push_in', defaultFov: 40 },
   { id: 'american', label: 'Plan américain', short: 'Amér.', color: '#7c3aed', defaultMove: 'static', defaultFov: 38 },
   { id: 'closeup', label: 'Gros plan', short: 'Gros', color: '#ec4899', defaultMove: 'push_in', defaultFov: 30 },
-  { id: 'extreme_closeup', label: 'Très gros plan', short: 'TGP', color: '#f43f5e', defaultMove: 'zoom_in', defaultFov: 24 },
+  { id: 'extreme_closeup', label: 'Très gros plan', short: 'TGP', color: '#f43f5e', defaultMove: 'zoom_in', defaultFov: 33 },
   { id: 'over_shoulder', label: 'Par-dessus épaule', short: 'Épaule', color: '#0ea5e9', defaultMove: 'static', defaultFov: 36 },
   { id: 'two_shot', label: 'Dialogue 2P', short: '2P', color: '#14b8a6', defaultMove: 'pan_right', defaultFov: 42 },
   { id: 'high_angle', label: 'Plongée', short: 'Plongée', color: '#f59e0b', defaultMove: 'pull_out', defaultFov: 46 },
@@ -135,10 +135,10 @@ export function evaluateCameraShot(
     const sideZ = -Math.sin(primary.rotationY);
 
     if (shot.type === 'extreme_closeup') {
-      tgt = [primary.x, headY + 0.15 * primary.scale, primary.z];
-      const d = 2.0 * aspectDistMult;
-      pos = [primary.x + facingX * d, headY + 0.25, primary.z + facingZ * d];
-      fov = 26;
+      tgt = [primary.x, headY + 0.08 * primary.scale, primary.z];
+      const d = 2.85 * aspectDistMult;
+      pos = [primary.x + facingX * d, headY + 0.16, primary.z + facingZ * d];
+      fov = 33;
     } else if (shot.type === 'closeup') {
       tgt = [primary.x, headY, primary.z];
       const d = 3.1 * aspectDistMult;

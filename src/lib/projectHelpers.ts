@@ -124,6 +124,33 @@ export function packShotsTight(shots: CameraShot[], sceneDuration: number): Came
   });
 }
 
+/**
+ * Packs clips flush back-to-back starting at 0 with ZERO empty gaps,
+ * while preserving each clip's own duration (never stretches the last clip to maxDuration).
+ */
+export function packClipsSequential<T extends { start: number; end: number }>(
+  clips: T[],
+  maxDuration: number,
+  minSpan = 0.4,
+  preserveOrder = false
+): T[] {
+  if (clips.length === 0) return [];
+  const ordered = preserveOrder ? [...clips] : [...clips].sort((a, b) => a.start - b.start);
+  const dur = Math.max(minSpan, maxDuration);
+  const effectiveMin = Math.min(minSpan, dur / Math.max(1, ordered.length));
+  let cursor = 0;
+
+  return ordered.map((clip, idx) => {
+    const start = Number(cursor.toFixed(2));
+    const rawSpan = Math.max(effectiveMin, clip.end - clip.start);
+    const minTail = effectiveMin * (ordered.length - 1 - idx);
+    const maxEnd = Math.max(start + effectiveMin, dur - minTail);
+    const end = Number(Math.min(maxEnd, start + rawSpan).toFixed(2));
+    cursor = end;
+    return { ...clip, start, end };
+  });
+}
+
 export function getSceneShots(project: StudioProject, sceneId?: string): CameraShot[] {
   if (!sceneId) return [];
   return (project.cameraShots || [])

@@ -89,6 +89,7 @@ import {
   getSceneShots,
   hasSceneVideoOverride,
   isGlobalAudioClip,
+  packClipsSequential,
   resolveEffectiveVisualSettings,
 } from './lib/projectHelpers';
 import {
@@ -207,6 +208,34 @@ function packScenesTight(scenes: SceneItem[]): { scenes: SceneItem[]; duration: 
     scenes: packed,
     duration: Number(Math.max(4, Math.min(MAX_VIDEO_DURATION, cursor)).toFixed(2)),
   };
+}
+
+const AUTO_SHOT_LABEL_RE =
+  /^(Large|Moyen|Amér\.|Gros|TGP|Épaule|2P|Plongée|C-Plon\.|Libre)\s+(\d+)$/;
+
+function packSceneShotsInProject(
+  shots: CameraShot[],
+  sceneId: string,
+  sceneDuration: number,
+  preserveOrder = false
+): CameraShot[] {
+  const others = shots.filter((s) => s.sceneId !== sceneId);
+  const current = shots.filter((s) => s.sceneId === sceneId);
+  const packed = packClipsSequential(current, sceneDuration, 0.6, preserveOrder);
+  return [...others, ...packed];
+}
+
+function packCharacterActionsInScene(
+  clips: CharacterActionClip[],
+  sceneId: string | undefined,
+  sceneDuration: number,
+  preserveOrder = false
+): CharacterActionClip[] {
+  if (!sceneId) return clips;
+  const others = clips.filter((a) => a.sceneId !== sceneId);
+  const current = clips.filter((a) => a.sceneId === sceneId);
+  const packed = packClipsSequential(current, sceneDuration, 0.4, preserveOrder);
+  return [...others, ...packed];
 }
 
 function scopeTimelineClips<T extends { id: string; start: number; end: number; sceneId?: string }>(
@@ -445,15 +474,37 @@ function hydrateProject(raw: Partial<StudioProject> | null | undefined): StudioP
     packedScenes.scenes,
     alreadyScoped
   );
-  const cameraShots: CameraShot[] = Array.isArray(raw.cameraShots)
+  const rawCameraShots: CameraShot[] = Array.isArray(raw.cameraShots)
     ? raw.cameraShots.filter((shot) => shot && packedScenes.scenes.some((s) => s.id === shot.sceneId))
     : [];
-  const characters = alreadyScoped
+  const cameraShots: CameraShot[] = packedScenes.scenes.flatMap((scene) => {
+    const scDur = Math.max(1, scene.end - scene.start);
+    return packClipsSequential(
+      rawCameraShots.filter((s) => s.sceneId === scene.id),
+      scDur,
+      0.6
+    );
+  });
+  const scopedCharacters = alreadyScoped
     ? baseCharacters
     : baseCharacters.map((character) => ({
         ...character,
         actionClips: scopeTimelineClips(character.actionClips, packedScenes.scenes, false),
       }));
+  const characters = scopedCharacters.map((character) => {
+    const packedActions = packedScenes.scenes.flatMap((scene) => {
+      const scDur = Math.max(1, scene.end - scene.start);
+      return packClipsSequential(
+        character.actionClips.filter((a) => a.sceneId === scene.id),
+        scDur,
+        0.4
+      );
+    });
+    const unscoped = character.actionClips.filter(
+      (a) => !a.sceneId || !packedScenes.scenes.some((s) => s.id === a.sceneId)
+    );
+    return { ...character, actionClips: [...unscoped, ...packedActions] };
+  });
   const sceneObjects = alreadyScoped && Array.isArray(raw.sceneObjects)
     ? raw.sceneObjects
     : (Array.isArray(raw.sceneObjects) ? raw.sceneObjects : []).flatMap((object) =>
@@ -1723,12 +1774,9 @@ export default function App() {
     const snap = engineRef.current?.getCameraSnapshot() ?? { ...DEFAULT_SCENE_CAMERA };
     const existing = getSceneShots(project, activeScene.id);
     const defaultSpan = Math.min(sceneDuration, Math.max(1.8, Math.min(3.0, sceneDuration * 0.4)));
-    const start = Number(
-      Math.max(0, Math.min(Math.max(0, sceneDuration - 0.8), sceneLocalTime)).toFixed(2)
-    );
-    const end = Number(Math.min(sceneDuration, start + defaultSpan).toFixed(2));
-    const adjustedStart =
-      end - start < 0.8 ? Number(Math.max(0, end - defaultSpan).toFixed(2)) : start;
+    const lastEnd = existing.length > 0 ? existing[existing.length - 1].end : 0;
+    const start = Number(lastEnd.toFixed(2));
+    const end = Number((start + defaultSpan).toFixed(2));
 
     const visibleChars = project.characters.filter(
       (c) => getSceneCharState(activeScene, c).visible
@@ -1743,7 +1791,7 @@ export default function App() {
 
     const shot = createShotFromPreset(
       activeScene.id,
-      adjustedStart,
+      start,
       end,
       presetType,
       `${typeMeta.short} ${existing.length + 1}`,
@@ -1756,7 +1804,12 @@ export default function App() {
     commitProject((prev) => ({
       ...prev,
       autoCamera: true,
-      cameraShots: [...(prev.cameraShots || []), shot],
+      cameraShots: packSceneShotsInProject(
+        [...(prev.cameraShots || []), shot],
+        activeScene.id,
+        sceneDuration,
+        true
+      ),
     }));
     setSelectedClip({ kind: 'shot', id: shot.id });
     notify(`Plan « ${shot.label} » ajouté.`);
@@ -1818,12 +1871,18 @@ export default function App() {
 
   const addActionClipAtPlayhead = () => {
     if (!selectedChar) return;
-    const start = Number(Math.min(sceneDuration - 0.5, sceneLocalTime).toFixed(2));
+    const scId = activeScene?.id;
+    const existingInScene = selectedChar.actionClips
+      .filter((a) => a.sceneId === scId)
+      .sort((a, b) => a.start - b.start);
+    const lastEnd = existingInScene.length > 0 ? existingInScene[existingInScene.length - 1].end : 0;
+    const defaultSpan = Math.min(sceneDuration, Math.max(1.6, Math.min(2.5, sceneDuration * 0.35)));
+    const start = Number(lastEnd.toFixed(2));
     const clip: CharacterActionClip = {
       id: `act-${Date.now()}`,
-      sceneId: activeScene?.id,
+      sceneId: scId,
       start,
-      end: Number(Math.min(sceneDuration, start + 2.5).toFixed(2)),
+      end: Number((start + defaultSpan).toFixed(2)),
       animation: selectedChar.animation,
       expression: selectedChar.expression,
       walkSpeed: selectedChar.walkSpeed,
@@ -1831,7 +1890,17 @@ export default function App() {
     commitProject((prev) => ({
       ...prev,
       characters: prev.characters.map((c) =>
-        c.id === selectedChar.id ? { ...c, actionClips: [...c.actionClips, clip] } : c
+        c.id === selectedChar.id
+          ? {
+              ...c,
+              actionClips: packCharacterActionsInScene(
+                [...c.actionClips, clip],
+                scId,
+                sceneDuration,
+                true
+              ),
+            }
+          : c
       ),
     }));
     setSelectedClip({ kind: 'action', charId: selectedChar.id, id: clip.id });
@@ -1975,7 +2044,11 @@ export default function App() {
           const cut = t > target.start + 0.3 && t < target.end - 0.3 ? t : Number(((target.start + target.end) / 2).toFixed(2));
           const left = { ...target, end: cut };
           const right = { ...target, id: `act-${Date.now()}`, start: cut };
-          return { ...c, actionClips: c.actionClips.flatMap((a) => (a.id === target.id ? [left, right] : [a])) };
+          const nextList = c.actionClips.flatMap((a) => (a.id === target.id ? [left, right] : [a]));
+          return {
+            ...c,
+            actionClips: packCharacterActionsInScene(nextList, target.sceneId, sceneDuration),
+          };
         }),
       }));
       notify('Action coupée.');
@@ -1995,11 +2068,16 @@ export default function App() {
           label: `${target.label} B`,
           start: cut,
         };
+        const nextSceneShots = shots.flatMap((s) => (s.id === target.id ? [left, right] : [s]));
         const others = (prev.cameraShots || []).filter((s) => s.sceneId !== activeScene.id);
-        const nextSceneShots = shots
-          .flatMap((s) => (s.id === target.id ? [left, right] : [s]))
-          .sort((a, b) => a.start - b.start);
-        return { ...prev, cameraShots: [...others, ...nextSceneShots] };
+        return {
+          ...prev,
+          cameraShots: packSceneShotsInProject(
+            [...others, ...nextSceneShots],
+            activeScene.id,
+            sceneDuration
+          ),
+        };
       });
       notify('Plan caméra coupé en deux.');
     }
@@ -2094,18 +2172,25 @@ export default function App() {
     } else if (clipboard.kind === 'shot' && activeScene) {
       const base = clipboard.payload as CameraShot;
       const span = Math.max(0.8, base.end - base.start);
+      const existingShots = getSceneShots(projectRef.current, activeScene.id);
+      const lastEnd = existingShots.length > 0 ? existingShots[existingShots.length - 1].end : 0;
       const next: CameraShot = {
         ...base,
         id: `shot-${Date.now()}`,
         sceneId: activeScene.id,
         label: `${base.label} (collé)`,
-        start: t,
-        end: Number(Math.min(sceneDuration, t + span).toFixed(2)),
+        start: lastEnd,
+        end: Number((lastEnd + span).toFixed(2)),
       };
       commitProject((prev) => ({
         ...prev,
         autoCamera: true,
-        cameraShots: [...(prev.cameraShots || []), next],
+        cameraShots: packSceneShotsInProject(
+          [...(prev.cameraShots || []), next],
+          activeScene.id,
+          sceneDuration,
+          true
+        ),
       }));
       setSelectedClip({ kind: 'shot', id: next.id });
     } else if (clipboard.kind === 'vfx') {
@@ -2125,16 +2210,33 @@ export default function App() {
       const targetCharId = selectedId || clipboard.sourceCharId;
       if (!targetCharId) return;
       const span = Math.max(0.6, base.end - base.start);
+      const targetChar = projectRef.current.characters.find((c) => c.id === targetCharId);
+      const existingInScene = (targetChar?.actionClips || [])
+        .filter((a) => a.sceneId === activeScene?.id)
+        .sort((a, b) => a.start - b.start);
+      const lastEnd = existingInScene.length > 0 ? existingInScene[existingInScene.length - 1].end : 0;
       const next: CharacterActionClip = {
         ...base,
         id: `act-${Date.now()}`,
         sceneId: activeScene?.id,
-        start: t,
-        end: Number(Math.min(pasteDuration, t + span).toFixed(2)),
+        start: lastEnd,
+        end: Number((lastEnd + span).toFixed(2)),
       };
       commitProject((prev) => ({
         ...prev,
-        characters: prev.characters.map((c) => (c.id === targetCharId ? { ...c, actionClips: [...c.actionClips, next] } : c)),
+        characters: prev.characters.map((c) =>
+          c.id === targetCharId
+            ? {
+                ...c,
+                actionClips: packCharacterActionsInScene(
+                  [...c.actionClips, next],
+                  activeScene?.id,
+                  sceneDuration,
+                  true
+                ),
+              }
+            : c
+        ),
       }));
       setSelectedClip({ kind: 'action', charId: targetCharId, id: next.id });
     }
@@ -2196,20 +2298,65 @@ export default function App() {
       const item = (p.cameraShots || []).find((s) => s.id === selectedClip.id);
       if (!item) return;
       const span = Math.max(0.6, item.end - item.start);
-      const start = Number(Math.max(0, Math.min(sceneDuration - 0.6, item.end)).toFixed(2));
-      const end = Number(Math.min(sceneDuration, start + span).toFixed(2));
       const next: CameraShot = {
         ...item,
         id: `shot-${Date.now()}`,
         label: `${item.label} (copie)`,
-        start: end - start < 0.6 ? Math.max(0, Number((end - span).toFixed(2))) : start,
-        end,
+        start: item.end,
+        end: Number((item.end + span).toFixed(2)),
+      };
+      commitProject((prev) => {
+        const current = getSceneShots(prev, activeScene.id);
+        const idx = current.findIndex((s) => s.id === item.id);
+        const inserted = [...current];
+        inserted.splice(idx >= 0 ? idx + 1 : inserted.length, 0, next);
+        const others = (prev.cameraShots || []).filter((s) => s.sceneId !== activeScene.id);
+        return {
+          ...prev,
+          cameraShots: packSceneShotsInProject(
+            [...others, ...inserted],
+            activeScene.id,
+            sceneDuration,
+            true
+          ),
+        };
+      });
+      setSelectedClip({ kind: 'shot', id: next.id });
+    } else if (selectedClip.kind === 'action' && activeScene) {
+      const ch = p.characters.find((c) => c.id === selectedClip.charId);
+      const item = ch?.actionClips.find((a) => a.id === selectedClip.id);
+      if (!item) return;
+      const span = Math.max(0.4, item.end - item.start);
+      const next: CharacterActionClip = {
+        ...item,
+        id: `act-${Date.now()}`,
+        sceneId: activeScene.id,
+        start: item.end,
+        end: Number((item.end + span).toFixed(2)),
       };
       commitProject((prev) => ({
         ...prev,
-        cameraShots: [...(prev.cameraShots || []), next],
+        characters: prev.characters.map((c) => {
+          if (c.id !== selectedClip.charId) return c;
+          const current = c.actionClips
+            .filter((a) => a.sceneId === activeScene.id)
+            .sort((a, b) => a.start - b.start);
+          const idx = current.findIndex((a) => a.id === item.id);
+          const inserted = [...current];
+          inserted.splice(idx >= 0 ? idx + 1 : inserted.length, 0, next);
+          const others = c.actionClips.filter((a) => a.sceneId !== activeScene.id);
+          return {
+            ...c,
+            actionClips: packCharacterActionsInScene(
+              [...others, ...inserted],
+              activeScene.id,
+              sceneDuration,
+              true
+            ),
+          };
+        }),
       }));
-      setSelectedClip({ kind: 'shot', id: next.id });
+      setSelectedClip({ kind: 'action', charId: selectedClip.charId, id: next.id });
     }
     notify('Clip dupliqué.');
   }, [activeScene, commitProject, handleCopyClip, notify, sceneDuration, selectedClip, workspaceMode]);
@@ -2271,26 +2418,15 @@ export default function App() {
           }),
         };
       }
-      if (selectedClip.kind === 'action') {
-        return {
-          ...prev,
-          characters: prev.characters.map((c) =>
-            c.id === selectedClip.charId
-              ? {
-                  ...c,
-                  actionClips: c.actionClips.map((a) => {
-                    if (a.id !== selectedClip.id) return a;
-                    const span = a.end - a.start;
-                    const start = Number(Math.max(0, (dur - span) / 2).toFixed(2));
-                    return { ...a, start, end: Number((start + span).toFixed(2)) };
-                  }),
-                }
-              : c
-          ),
-        };
+      if (selectedClip.kind === 'action' || selectedClip.kind === 'shot') {
+        return prev;
       }
       return prev;
     });
+    if (selectedClip.kind === 'action' || selectedClip.kind === 'shot') {
+      notify('Les plans et actions restent collés sans espace vide.');
+      return;
+    }
     notify('Clip centré sur la timeline.');
   }, [activeScene?.id, commitProject, notify, sceneDuration, selectedClip, workspaceMode]);
 
@@ -2319,9 +2455,14 @@ export default function App() {
         };
       }
       if (selectedClip.kind === 'shot') {
+        const target = (prev.cameraShots || []).find((s) => s.id === selectedClip.id);
+        const remaining = (prev.cameraShots || []).filter((s) => s.id !== selectedClip.id);
+        if (!target) return { ...prev, cameraShots: remaining };
+        const sc = prev.scenes.find((s) => s.id === target.sceneId);
+        const scDur = sc ? Math.max(1, sc.end - sc.start) : sceneDuration;
         return {
           ...prev,
-          cameraShots: (prev.cameraShots || []).filter((s) => s.id !== selectedClip.id),
+          cameraShots: packSceneShotsInProject(remaining, target.sceneId, scDur),
         };
       }
       if (selectedClip.kind === 'subtitle') {
@@ -2338,15 +2479,22 @@ export default function App() {
       }
       return {
         ...prev,
-        characters: prev.characters.map((c) =>
-          c.id === selectedClip.charId
-            ? { ...c, actionClips: c.actionClips.filter((a) => a.id !== selectedClip.id) }
-            : c
-        ),
+        characters: prev.characters.map((c) => {
+          if (c.id !== selectedClip.charId) return c;
+          const target = c.actionClips.find((a) => a.id === selectedClip.id);
+          const remaining = c.actionClips.filter((a) => a.id !== selectedClip.id);
+          if (!target?.sceneId) return { ...c, actionClips: remaining };
+          const sc = prev.scenes.find((s) => s.id === target.sceneId);
+          const scDur = sc ? Math.max(1, sc.end - sc.start) : sceneDuration;
+          return {
+            ...c,
+            actionClips: packCharacterActionsInScene(remaining, target.sceneId, scDur),
+          };
+        }),
       };
     });
     setSelectedClip(null);
-  }, [commitProject, selectedClip]);
+  }, [commitProject, sceneDuration, selectedClip]);
 
   const handleMoveClip = useCallback((clip: TimelineClipRef, newStart: number) => {
     setProject((prev) => {
@@ -2378,14 +2526,29 @@ export default function App() {
         };
       }
       if (clip.kind === 'shot' && activeScene) {
+        const list = getSceneShots(prev, activeScene.id);
+        const idx = list.findIndex((s) => s.id === clip.id);
+        if (idx === -1) return prev;
+        const moving = list[idx];
+        const span = Math.max(0.6, moving.end - moving.start);
+        const dragCenter = newStart + span / 2;
+        const othersInScene = list.filter((s) => s.id !== clip.id);
+        let insertIdx = 0;
+        for (let i = 0; i < othersInScene.length; i++) {
+          const mid = (othersInScene[i].start + othersInScene[i].end) / 2;
+          if (dragCenter > mid) insertIdx = i + 1;
+        }
+        if (insertIdx === idx) return prev;
+        othersInScene.splice(insertIdx, 0, moving);
+        const outside = (prev.cameraShots || []).filter((s) => s.sceneId !== activeScene.id);
         return {
           ...prev,
-          cameraShots: (prev.cameraShots || []).map((s) => {
-            if (s.id !== clip.id) return s;
-            const span = Math.max(0.6, Math.min(sceneDuration, s.end - s.start));
-            const start = Number(Math.max(0, Math.min(sceneDuration - span, newStart)).toFixed(2));
-            return { ...s, start, end: Number((start + span).toFixed(2)) };
-          }),
+          cameraShots: packSceneShotsInProject(
+            [...outside, ...othersInScene],
+            activeScene.id,
+            sceneDuration,
+            true
+          ),
         };
       }
       if (clip.kind === 'subtitle') {
@@ -2430,22 +2593,38 @@ export default function App() {
           }),
         };
       }
-      if (clip.kind === 'action') {
+      if (clip.kind === 'action' && activeScene) {
         return {
           ...prev,
-          characters: prev.characters.map((c) =>
-            c.id === clip.charId
-              ? {
-                  ...c,
-                  actionClips: c.actionClips.map((a) => {
-                    if (a.id !== clip.id) return a;
-                    const span = Math.max(0.4, a.end - a.start);
-                    const start = Math.max(0, Math.min(dur - 0.4, newStart));
-                    return { ...a, start, end: Number(Math.min(dur, start + span).toFixed(2)) };
-                  }),
-                }
-              : c
-          ),
+          characters: prev.characters.map((c) => {
+            if (c.id !== clip.charId) return c;
+            const list = c.actionClips
+              .filter((a) => a.sceneId === activeScene.id)
+              .sort((a, b) => a.start - b.start);
+            const idx = list.findIndex((a) => a.id === clip.id);
+            if (idx === -1) return c;
+            const moving = list[idx];
+            const span = Math.max(0.4, moving.end - moving.start);
+            const dragCenter = newStart + span / 2;
+            const othersInScene = list.filter((a) => a.id !== clip.id);
+            let insertIdx = 0;
+            for (let i = 0; i < othersInScene.length; i++) {
+              const mid = (othersInScene[i].start + othersInScene[i].end) / 2;
+              if (dragCenter > mid) insertIdx = i + 1;
+            }
+            if (insertIdx === idx) return c;
+            othersInScene.splice(insertIdx, 0, moving);
+            const outside = c.actionClips.filter((a) => a.sceneId !== activeScene.id);
+            return {
+              ...c,
+              actionClips: packCharacterActionsInScene(
+                [...outside, ...othersInScene],
+                activeScene.id,
+                sceneDuration,
+                true
+              ),
+            };
+          }),
         };
       }
       return prev;
@@ -2487,18 +2666,32 @@ export default function App() {
         };
       }
       if (clip.kind === 'shot' && activeScene) {
+        const list = getSceneShots(prev, activeScene.id).map((s) => ({ ...s }));
+        const idx = list.findIndex((s) => s.id === clip.id);
+        if (idx === -1) return prev;
+        const curr = list[idx];
+        const minSpan = 0.6;
+        if (Math.abs(newStart - curr.start) > 0.01 && idx > 0) {
+          const prevShot = list[idx - 1];
+          const seam = Number(
+            Math.max(prevShot.start + minSpan, Math.min(curr.end - minSpan, newStart)).toFixed(2)
+          );
+          prevShot.end = seam;
+          curr.start = seam;
+        } else {
+          curr.end = Number(
+            Math.min(sceneDuration, Math.max(curr.start + minSpan, newEnd)).toFixed(2)
+          );
+        }
+        const outside = (prev.cameraShots || []).filter((s) => s.sceneId !== activeScene.id);
         return {
           ...prev,
-          cameraShots: (prev.cameraShots || []).map((s) => {
-            if (s.id !== clip.id) return s;
-            const clampedStart = Number(
-              Math.max(0, Math.min(sceneDuration - 0.6, newStart)).toFixed(2)
-            );
-            const clampedEnd = Number(
-              Math.min(sceneDuration, Math.max(clampedStart + 0.6, newEnd)).toFixed(2)
-            );
-            return { ...s, start: clampedStart, end: clampedEnd };
-          }),
+          cameraShots: packSceneShotsInProject(
+            [...outside, ...list],
+            activeScene.id,
+            sceneDuration,
+            true
+          ),
         };
       }
       if (clip.kind === 'subtitle') {
@@ -2543,25 +2736,42 @@ export default function App() {
           ),
         };
       }
-      if (clip.kind === 'action') {
+      if (clip.kind === 'action' && activeScene) {
         return {
           ...prev,
-          characters: prev.characters.map((c) =>
-            c.id === clip.charId
-              ? {
-                  ...c,
-                  actionClips: c.actionClips.map((a) =>
-                    a.id === clip.id
-                      ? {
-                          ...a,
-                          start: Number(Math.max(0, Math.min(dur - 0.4, newStart)).toFixed(2)),
-                          end: Number(Math.min(dur, Math.max(newStart + 0.4, newEnd)).toFixed(2)),
-                        }
-                      : a
-                  ),
-                }
-              : c
-          ),
+          characters: prev.characters.map((c) => {
+            if (c.id !== clip.charId) return c;
+            const list = c.actionClips
+              .filter((a) => a.sceneId === activeScene.id)
+              .sort((a, b) => a.start - b.start)
+              .map((a) => ({ ...a }));
+            const idx = list.findIndex((a) => a.id === clip.id);
+            if (idx === -1) return c;
+            const curr = list[idx];
+            const minSpan = 0.4;
+            if (Math.abs(newStart - curr.start) > 0.01 && idx > 0) {
+              const prevAct = list[idx - 1];
+              const seam = Number(
+                Math.max(prevAct.start + minSpan, Math.min(curr.end - minSpan, newStart)).toFixed(2)
+              );
+              prevAct.end = seam;
+              curr.start = seam;
+            } else {
+              curr.end = Number(
+                Math.min(sceneDuration, Math.max(curr.start + minSpan, newEnd)).toFixed(2)
+              );
+            }
+            const outside = c.actionClips.filter((a) => a.sceneId !== activeScene.id);
+            return {
+              ...c,
+              actionClips: packCharacterActionsInScene(
+                [...outside, ...list],
+                activeScene.id,
+                sceneDuration,
+                true
+              ),
+            };
+          }),
         };
       }
       return prev;
@@ -4761,25 +4971,35 @@ export default function App() {
                     min={0}
                     max={Math.max(0, Number((selShot.end - 0.6).toFixed(2)))}
                     step={0.1}
+                    disabled={selShot.start <= 0.001}
                     value={selShot.start}
                     onChange={(e) => {
                       const v = Number(e.target.value);
-                      if (!Number.isFinite(v)) return;
-                      commitProject((p) => ({
-                        ...p,
-                        cameraShots: (p.cameraShots || []).map((s) =>
-                          s.id === selShot.id
-                            ? {
-                                ...s,
-                                start: Number(
-                                  Math.max(0, Math.min(s.end - 0.6, v)).toFixed(2)
-                                ),
-                              }
-                            : s
-                        ),
-                      }), false);
+                      if (!Number.isFinite(v) || !activeScene) return;
+                      commitProject((p) => {
+                        const list = getSceneShots(p, activeScene.id).map((s) => ({ ...s }));
+                        const idx = list.findIndex((s) => s.id === selShot.id);
+                        if (idx <= 0) return p;
+                        const prevShot = list[idx - 1];
+                        const curr = list[idx];
+                        const seam = Number(
+                          Math.max(prevShot.start + 0.6, Math.min(curr.end - 0.6, v)).toFixed(2)
+                        );
+                        prevShot.end = seam;
+                        curr.start = seam;
+                        const outside = (p.cameraShots || []).filter((s) => s.sceneId !== activeScene.id);
+                        return {
+                          ...p,
+                          cameraShots: packSceneShotsInProject(
+                            [...outside, ...list],
+                            activeScene.id,
+                            sceneDuration,
+                            true
+                          ),
+                        };
+                      }, false);
                     }}
-                    className="w-full rounded border border-white/12 bg-black/35 px-2 py-1 text-[11px] font-mono text-white"
+                    className="w-full rounded border border-white/12 bg-black/35 px-2 py-1 text-[11px] font-mono text-white disabled:opacity-45"
                   />
                 </div>
                 <div>
@@ -4794,10 +5014,9 @@ export default function App() {
                     value={selShot.end}
                     onChange={(e) => {
                       const v = Number(e.target.value);
-                      if (!Number.isFinite(v)) return;
-                      commitProject((p) => ({
-                        ...p,
-                        cameraShots: (p.cameraShots || []).map((s) =>
+                      if (!Number.isFinite(v) || !activeScene) return;
+                      commitProject((p) => {
+                        const list = getSceneShots(p, activeScene.id).map((s) =>
                           s.id === selShot.id
                             ? {
                                 ...s,
@@ -4806,21 +5025,31 @@ export default function App() {
                                 ),
                               }
                             : s
-                        ),
-                      }), false);
+                        );
+                        const outside = (p.cameraShots || []).filter((s) => s.sceneId !== activeScene.id);
+                        return {
+                          ...p,
+                          cameraShots: packSceneShotsInProject(
+                            [...outside, ...list],
+                            activeScene.id,
+                            sceneDuration,
+                            true
+                          ),
+                        };
+                      }, false);
                     }}
                     className="w-full rounded border border-white/12 bg-black/35 px-2 py-1 text-[11px] font-mono text-white"
                   />
                 </div>
               </div>
               <div>
-                <label className="mb-1 block text-[10px] text-white/55">Type de plan</label>
+                <label className="mb-1 block text-[10px] text-white/55">Remplacer le type de plan</label>
                 <div className="grid grid-cols-2 gap-1">
                   {CAMERA_SHOT_TYPES.map((st) => (
                     <button
                       key={st.id}
                       type="button"
-                      onClick={() =>
+                      onClick={() => {
                         commitProject((p) => {
                           const visibleChars = activeScene
                             ? p.characters.filter((c) => getSceneCharState(activeScene, c).visible)
@@ -4854,8 +5083,13 @@ export default function App() {
                                     ? 'character'
                                     : s.targetMode
                                   : s.targetMode;
+                              const labelMatch = s.label.match(AUTO_SHOT_LABEL_RE);
+                              const nextLabel = labelMatch
+                                ? `${st.short} ${labelMatch[2]}`
+                                : s.label;
                               return {
                                 ...s,
+                                label: nextLabel,
                                 type: st.id,
                                 fov: st.defaultFov,
                                 targetMode: nextTargetMode,
@@ -4871,8 +5105,9 @@ export default function App() {
                               };
                             }),
                           };
-                        })
-                      }
+                        });
+                        notify(`Plan remplacé par « ${st.label} ».`);
+                      }}
                       className={`rounded border px-1.5 py-1 text-[10px] cursor-pointer truncate ${
                         selShot.type === st.id
                           ? 'border-indigo-400 bg-indigo-500/25 text-indigo-100'
@@ -5158,11 +5393,11 @@ export default function App() {
                         : s
                     ),
                   }));
-                  notify('Cadrage actuel capturé pour ce plan.');
+                  notify('Plan remplacé par l’angle actuel.');
                 }}
                 className="w-full rounded bg-indigo-500/25 hover:bg-indigo-500/35 py-2 text-xs font-semibold text-indigo-100 cursor-pointer"
               >
-                Capturer le cadrage actuel
+                Remplacer par l’angle actuel
               </button>
             </div>
           )}

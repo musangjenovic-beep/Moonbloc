@@ -1106,7 +1106,7 @@ export function TimelinePro({
                         Ajoutez un plan caméra via + pour découper la scène en cadrages
                       </div>
                     )}
-                    {shots.map((shot) => {
+                    {shots.map((shot, shotIdx) => {
                       const clipRef: TimelineClipRef = { kind: 'shot', id: shot.id };
                       const sel = isSelected(clipRef);
                       const typeMeta = CAMERA_SHOT_TYPES.find((t) => t.id === shot.type);
@@ -1147,16 +1147,18 @@ export function TimelinePro({
                             sel ? 'ring-2 ring-white z-10' : ''
                           }`}
                         >
-                          <div
-                            title="Glisser pour ajuster le début du plan"
-                            onPointerDown={(e) => startClipResize(e, clipRef, 'left', shot.start, shot.end)}
-                            onPointerMove={handleClipResizeMove}
-                            onPointerUp={endClipResize}
-                            onPointerCancel={endClipResize}
-                            className="absolute left-0 top-0 bottom-0 w-2.5 cursor-ew-resize flex items-center justify-center hover:bg-white/25"
-                          >
-                            <span className="h-3 w-0.5 rounded bg-white/40 group-hover:bg-white" />
-                          </div>
+                          {shotIdx > 0 && (
+                            <div
+                              title="Glisser pour ajuster la coupe entre les plans"
+                              onPointerDown={(e) => startClipResize(e, clipRef, 'left', shot.start, shot.end)}
+                              onPointerMove={handleClipResizeMove}
+                              onPointerUp={endClipResize}
+                              onPointerCancel={endClipResize}
+                              className="absolute left-0 top-0 bottom-0 w-2.5 cursor-ew-resize flex items-center justify-center hover:bg-white/25"
+                            >
+                              <span className="h-3 w-0.5 rounded bg-white/40 group-hover:bg-white" />
+                            </div>
+                          )}
                           <span className="truncate pointer-events-none">
                             {shot.label}
                             {subjectHint ? (
@@ -1219,51 +1221,64 @@ export function TimelinePro({
                   ) : (
                     actorLanes.map((ch) => (
                       <div key={`lane-${ch.id}`} className="relative h-[32px] border-b border-white/6">
-                        {ch.actionClips.map((clip) => {
-                          const clipRef: TimelineClipRef = { kind: 'action', charId: ch.id, id: clip.id };
-                          const sel = isSelected(clipRef);
-                          const animLabel =
-                            ANIMATION_OPTIONS.find((a) => a.id === clip.animation)?.label || clip.animation;
-                          return (
-                            <div
-                              key={clip.id}
-                              role="button"
-                              tabIndex={0}
-                              onPointerDown={(e) => startClipDrag(e, clipRef, clip.start)}
-                              onPointerMove={handleClipDragMove}
-                              onPointerUp={endClipDrag}
-                              onPointerCancel={endClipDrag}
-                              style={{ left: pct(clip.start), width: widthPct(clip.start, clip.end) }}
-                              className={`group absolute top-1 bottom-1 flex items-center gap-1 overflow-hidden rounded px-2.5 text-[10px] font-semibold bg-emerald-600/35 text-emerald-100 cursor-grab active:cursor-grabbing ${
-                                sel ? 'ring-2 ring-emerald-300 z-10' : 'border border-emerald-400/35'
-                              }`}
-                            >
+                        {[...ch.actionClips]
+                          .sort((a, b) => a.start - b.start)
+                          .map((clip, clipIdx) => {
+                            const clipRef: TimelineClipRef = { kind: 'action', charId: ch.id, id: clip.id };
+                            const sel = isSelected(clipRef);
+                            const animLabel =
+                              ANIMATION_OPTIONS.find((a) => a.id === clip.animation)?.label || clip.animation;
+                            const actionSpan = Math.max(0, clip.end - clip.start);
+                            return (
                               <div
-                                onPointerDown={(e) => startClipResize(e, clipRef, 'left', clip.start, clip.end)}
-                                onPointerMove={handleClipResizeMove}
-                                onPointerUp={endClipResize}
-                                onPointerCancel={endClipResize}
-                                className="absolute left-0 top-0 bottom-0 w-2 cursor-ew-resize flex items-center justify-center hover:bg-emerald-300/40"
+                                key={clip.id}
+                                role="button"
+                                tabIndex={0}
+                                title={`${animLabel} · ${actionSpan.toFixed(1)}s`}
+                                onPointerDown={(e) => startClipDrag(e, clipRef, clip.start)}
+                                onPointerMove={handleClipDragMove}
+                                onPointerUp={endClipDrag}
+                                onPointerCancel={endClipDrag}
+                                style={{ left: pct(clip.start), width: widthPct(clip.start, clip.end) }}
+                                className={`group absolute top-1 bottom-1 flex items-center justify-between gap-1 overflow-hidden rounded-[3px] px-2.5 text-[10px] font-semibold bg-emerald-600/35 text-emerald-100 cursor-grab active:cursor-grabbing ${
+                                  sel ? 'ring-2 ring-emerald-300 z-10' : 'border border-emerald-400/35'
+                                }`}
                               >
-                                <span className="h-3 w-0.5 rounded bg-white/30 group-hover:bg-white/90" />
+                                {clipIdx > 0 && (
+                                  <div
+                                    title="Glisser pour ajuster la coupe entre les actions"
+                                    onPointerDown={(e) => startClipResize(e, clipRef, 'left', clip.start, clip.end)}
+                                    onPointerMove={handleClipResizeMove}
+                                    onPointerUp={endClipResize}
+                                    onPointerCancel={endClipResize}
+                                    className="absolute left-0 top-0 bottom-0 w-2.5 cursor-ew-resize flex items-center justify-center hover:bg-emerald-300/40"
+                                  >
+                                    <span className="h-3 w-0.5 rounded bg-white/35 group-hover:bg-white/95" />
+                                  </div>
+                                )}
+                                <span className="flex min-w-0 items-center gap-1 pointer-events-none">
+                                  <span
+                                    className="h-1.5 w-1.5 shrink-0 rounded-full"
+                                    style={{ backgroundColor: ch.shirtColor }}
+                                  />
+                                  <span className="truncate">{animLabel}</span>
+                                </span>
+                                <span className="hidden sm:inline shrink-0 font-mono text-[8.5px] text-emerald-100/75 pointer-events-none">
+                                  {actionSpan.toFixed(1)}s
+                                </span>
+                                <div
+                                  title="Glisser pour ajuster la durée de l’action"
+                                  onPointerDown={(e) => startClipResize(e, clipRef, 'right', clip.start, clip.end)}
+                                  onPointerMove={handleClipResizeMove}
+                                  onPointerUp={endClipResize}
+                                  onPointerCancel={endClipResize}
+                                  className="absolute right-0 top-0 bottom-0 w-2.5 cursor-ew-resize flex items-center justify-center hover:bg-emerald-300/40"
+                                >
+                                  <span className="h-3 w-0.5 rounded bg-white/35 group-hover:bg-white/95" />
+                                </div>
                               </div>
-                              <span
-                                className="h-1.5 w-1.5 shrink-0 rounded-full pointer-events-none"
-                                style={{ backgroundColor: ch.shirtColor }}
-                              />
-                              <span className="truncate pointer-events-none">{animLabel}</span>
-                              <div
-                                onPointerDown={(e) => startClipResize(e, clipRef, 'right', clip.start, clip.end)}
-                                onPointerMove={handleClipResizeMove}
-                                onPointerUp={endClipResize}
-                                onPointerCancel={endClipResize}
-                                className="absolute right-0 top-0 bottom-0 w-2 cursor-ew-resize flex items-center justify-center hover:bg-emerald-300/40"
-                              >
-                                <span className="h-3 w-0.5 rounded bg-white/30 group-hover:bg-white/90" />
-                              </div>
-                            </div>
-                          );
-                        })}
+                            );
+                          })}
                       </div>
                     ))
                   )}
