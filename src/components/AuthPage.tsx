@@ -25,6 +25,7 @@ export function AuthPage({ initialError = '' }: AuthPageProps) {
         const { data, error: authError } = await supabaseClient.auth.signUp({
           email,
           password,
+          options: { emailRedirectTo: window.location.href },
         });
         if (authError) throw authError;
         if (!data.session) {
@@ -52,7 +53,7 @@ export function AuthPage({ initialError = '' }: AuthPageProps) {
     try {
       const { error: authError } = await supabaseClient.auth.signInWithOAuth({
         provider: 'google',
-        options: { redirectTo: window.location.origin },
+        options: { redirectTo: window.location.href },
       });
       if (authError) throw authError;
     } catch (authError) {
