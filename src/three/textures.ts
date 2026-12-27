@@ -1201,7 +1201,25 @@ export function createMouthVisemeTexture(
     // Wide bright teeth gap (F / V / S / Z / CH)
     ctx.fillStyle = '#3b1414';
     ctx.beginPath();
-    ctx.roundRect(102, 177, 52, 16, 7);
+    if (typeof ctx.roundRect === 'function') {
+      ctx.roundRect(102, 177, 52, 16, 7);
+    } else {
+      const x = 102;
+      const y = 177;
+      const w = 52;
+      const h = 16;
+      const r = 7;
+      ctx.moveTo(x + r, y);
+      ctx.lineTo(x + w - r, y);
+      ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+      ctx.lineTo(x + w, y + h - r);
+      ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+      ctx.lineTo(x + r, y + h);
+      ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+      ctx.lineTo(x, y + r);
+      ctx.quadraticCurveTo(x, y, x + r, y);
+      ctx.closePath();
+    }
     ctx.fill();
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(106, 178, 44, 7);

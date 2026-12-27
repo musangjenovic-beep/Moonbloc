@@ -126,6 +126,31 @@ function detectSoftwareGl(): boolean {
   }
 }
 
+function drawRoundedRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+) {
+  if (typeof ctx.roundRect === 'function') {
+    ctx.roundRect(x, y, w, h, r);
+    return;
+  }
+  const cr = Math.min(r, w / 2, h / 2);
+  ctx.moveTo(x + cr, y);
+  ctx.lineTo(x + w - cr, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + cr);
+  ctx.lineTo(x + w, y + h - cr);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - cr, y + h);
+  ctx.lineTo(x + cr, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - cr);
+  ctx.lineTo(x, y + cr);
+  ctx.quadraticCurveTo(x, y, x + cr, y);
+  ctx.closePath();
+}
+
 export class StudioEngine {
   private container: HTMLElement;
   private callbacks: EngineCallbacks;
@@ -142,6 +167,7 @@ export class StudioEngine {
   private maxAniso: number;
 
   private envRig: EnvironmentRig | null = null;
+  private envCache = new Map<ScenePresetId, EnvironmentRig>();
   private currentPreset: ScenePresetId | null = null;
   private currentMood: LightingMood | null = null;
   private minibus: MinibusRig;
@@ -184,6 +210,9 @@ export class StudioEngine {
   private lastUiSyncMs = 0;
   private frameId = 0;
   private disposed = false;
+  private contextLost = false;
+  private lastBubbleSig = '';
+  private lastTransitionSig = '';
   private fountainBoost = 0;
   private shakeIntensity = 0;
   private audioEnergy = 0;
@@ -210,6 +239,7 @@ export class StudioEngine {
   private onPointerMoveBound: (e: PointerEvent) => void;
   private onPointerUpBound: () => void;
   private onContextLostBound: (e: Event) => void;
+  private onContextRestoredBound: () => void;
 
   constructor(container: HTMLElement, initialProject: StudioProject, callbacks: EngineCallbacks) {
     this.container = container;
@@ -364,13 +394,21 @@ export class StudioEngine {
     this.onPointerDownBound = (e) => this.handlePointerDown(e);
     this.onPointerMoveBound = (e) => this.handlePointerMove(e);
     this.onPointerUpBound = () => this.handlePointerUp();
-    this.onContextLostBound = (e) => e.preventDefault();
+    this.onContextLostBound = (e) => {
+      e.preventDefault();
+      this.contextLost = true;
+    };
+    this.onContextRestoredBound = () => {
+      this.contextLost = false;
+      this.lastFrameMs = performance.now();
+    };
 
     window.addEventListener('resize', this.onResizeBound);
     this.renderer.domElement.addEventListener('pointerdown', this.onPointerDownBound);
     window.addEventListener('pointermove', this.onPointerMoveBound);
     window.addEventListener('pointerup', this.onPointerUpBound);
     this.renderer.domElement.addEventListener('webglcontextlost', this.onContextLostBound);
+    this.renderer.domElement.addEventListener('webglcontextrestored', this.onContextRestoredBound);
 
     this.lastFrameMs = performance.now();
     this.tick();
@@ -482,22 +520,8 @@ export class StudioEngine {
     this.rainMesh.visible = !this.modelingMode && !isIndoor && activeWeather === 'rain';
     this.petalMesh.visible = !this.modelingMode && !isIndoor && activeWeather === 'wind';
 
-    if (this.currentPreset !== activePreset) {
-      if (this.envRig) {
-        this.scene.remove(this.envRig.root);
-        this.envRig.dispose();
-      }
-      this.envRig = this.buildEnvForPreset(activePreset);
-      this.scene.add(this.envRig.root);
-      this.currentPreset = activePreset;
-    }
-
+    this.setActiveEnvironment(activePreset, activeMood);
     this.syncSceneObjects(project.sceneObjects.filter((object) => object.sceneId === activeScene?.id));
-
-    if (this.currentMood !== activeMood) {
-      this.applyLightingMood(activeMood);
-      this.currentMood = activeMood;
-    }
 
     const incomingIds = new Set(project.characters.map((c) => c.id));
     for (const [id, rig] of this.characters.entries()) {
@@ -635,6 +659,62 @@ export class StudioEngine {
       return createSpecialEnvironment(preset, this.maxAniso);
     }
     return createEnvironment(preset, this.maxAniso);
+  }
+
+  private setActiveEnvironment(preset: ScenePresetId, mood: LightingMood) {
+    const presetChanged = this.currentPreset !== preset;
+    if (presetChanged) {
+      if (this.envRig) {
+        this.envRig.root.visible = false;
+      }
+      let nextRig = this.envCache.get(preset);
+      if (nextRig) {
+        // Refresh insertion order for simple LRU eviction
+        this.envCache.delete(preset);
+        this.envCache.set(preset, nextRig);
+      } else {
+        nextRig = this.buildEnvForPreset(preset);
+        this.envCache.set(preset, nextRig);
+        this.scene.add(nextRig.root);
+        // Cap cached presets to bound GPU memory while keeping scene switches instant
+        const maxCached = 5;
+        if (this.envCache.size > maxCached) {
+          const oldestKey = this.envCache.keys().next().value as ScenePresetId | undefined;
+          if (oldestKey && oldestKey !== preset) {
+            const oldestRig = this.envCache.get(oldestKey);
+            if (oldestRig) {
+              this.scene.remove(oldestRig.root);
+              oldestRig.dispose();
+            }
+            this.envCache.delete(oldestKey);
+          }
+        }
+      }
+      nextRig.root.visible = true;
+      this.envRig = nextRig;
+      this.currentPreset = preset;
+    }
+    if (presetChanged || this.currentMood !== mood) {
+      this.applyLightingMood(mood);
+      this.currentMood = mood;
+    }
+  }
+
+  private syncAudioForState(
+    activeScene: SceneItem | undefined,
+    localTime: number,
+    activeSub: SubtitleItem | undefined
+  ) {
+    const sceneLocalAudio = this.project.audioClips.filter(
+      (clip) => !isGlobalAudioClip(clip) && clip.sceneId === activeScene?.id
+    );
+    const globalAudio = this.project.audioClips.filter((clip) => isGlobalAudioClip(clip));
+    this.audio.syncClips(sceneLocalAudio, localTime, this.playing, {
+      globalClips: globalAudio,
+      globalTime: this.currentTime,
+      dialogueActive: Boolean(activeSub && activeSub.text.trim()),
+      duckingEnabled: this.project.musicDuckingEnabled !== false,
+    });
   }
 
   private syncSceneObjects(objects: SceneObject[]) {
@@ -802,18 +882,17 @@ export class StudioEngine {
     this.audio.setPlaying(playing);
     const activeScene = this.resolveActiveScene(this.currentTime);
     const localTime = activeScene ? this.currentTime - activeScene.start : this.currentTime;
-    this.audio.syncClips(
-      this.project.audioClips.filter((clip) => clip.sceneId === activeScene?.id),
-      localTime,
-      playing
-    );
+    this.syncAudioForState(activeScene, localTime, this.getActiveSubtitle());
     this.callbacks.onPlayingChange(playing);
   }
 
   public setPlaybackRange(range: { start: number; end: number } | null) {
-    this.playbackRange = range;
-    if (range && (this.currentTime < range.start || this.currentTime >= range.end)) {
-      this.seek(range.start);
+    this.playbackRange = range && range.end > range.start + 0.05 ? range : null;
+    if (
+      this.playbackRange &&
+      (this.currentTime < this.playbackRange.start || this.currentTime >= this.playbackRange.end)
+    ) {
+      this.seek(this.playbackRange.start);
     }
   }
 
@@ -823,17 +902,13 @@ export class StudioEngine {
 
   public seek(time: number) {
     const minTime = this.playbackRange?.start ?? 0;
-    const maxTime = this.playbackRange?.end ?? this.project.duration;
+    const maxTime = Math.max(minTime + 0.1, this.playbackRange?.end ?? this.project.duration);
     this.currentTime = Math.max(minTime, Math.min(maxTime, time));
     this.audio.stopAllClips();
     if (this.playing) {
       const activeScene = this.resolveActiveScene(this.currentTime);
       const localTime = activeScene ? this.currentTime - activeScene.start : this.currentTime;
-      this.audio.syncClips(
-        this.project.audioClips.filter((clip) => clip.sceneId === activeScene?.id),
-        localTime,
-        true
-      );
+      this.syncAudioForState(activeScene, localTime, this.getActiveSubtitle());
     }
     this.callbacks.onTimeUpdate(this.currentTime);
     if (!this.modelingMode) this.applyCameraForTime(this.currentTime, true);
@@ -1263,7 +1338,7 @@ export class StudioEngine {
         ctx.strokeStyle = '#111827';
         ctx.lineWidth = Math.max(2, 3.5 * uiScale);
         ctx.beginPath();
-        ctx.roundRect(-bw / 2, -bh - tailOffset, bw, bh, 18 * uiScale);
+        drawRoundedRect(ctx, -bw / 2, -bh - tailOffset, bw, bh, 18 * uiScale);
         ctx.fill();
         ctx.stroke();
         ctx.beginPath();
@@ -1301,7 +1376,7 @@ export class StudioEngine {
         const mw = ctx.measureText(activeSub.text).width + 52 * uiScale;
         ctx.fillStyle = 'rgba(10, 12, 18, 0.88)';
         ctx.beginPath();
-        ctx.roundRect(-mw / 2, -40 * uiScale, mw, 80 * uiScale, 16 * uiScale);
+        drawRoundedRect(ctx, -mw / 2, -40 * uiScale, mw, 80 * uiScale, 16 * uiScale);
         ctx.fill();
         ctx.textAlign = 'center';
         ctx.fillStyle = '#fde047';
@@ -1508,20 +1583,24 @@ export class StudioEngine {
         visible: rig.root.visible,
       }));
       const pose = evaluateCameraShot(shot, localTime, actorPositions, this.project.format);
-      const isSmoothShot = shot.transitionIn === 'smooth' && !instant;
+      const poseValid =
+        pose.position.every(Number.isFinite) &&
+        pose.target.every(Number.isFinite) &&
+        Number.isFinite(pose.fov);
+      if (!poseValid) return;
       _vecA.set(...pose.position);
       _vecB.set(...pose.target);
       if (instant || shot.transitionIn === 'cut' || shot.transitionIn === 'fade') {
-        const blend = isSmoothShot ? 0.14 : instant || (localTime - shot.start < 0.08) ? 1 : 0.28;
+        const blend = instant || localTime - shot.start < 0.08 ? 1 : 0.28;
         this.camera.position.lerp(_vecA, blend);
         this.controls.target.lerp(_vecB, blend);
         this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, pose.fov, blend);
         this.camera.updateProjectionMatrix();
         if (instant) this.controls.update();
       } else {
-        this.camera.position.lerp(_vecA, 0.11);
-        this.controls.target.lerp(_vecB, 0.11);
-        this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, pose.fov, 0.1);
+        this.camera.position.lerp(_vecA, 0.12);
+        this.controls.target.lerp(_vecB, 0.12);
+        this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, pose.fov, 0.11);
         this.camera.updateProjectionMatrix();
       }
       return;
@@ -1608,7 +1687,8 @@ export class StudioEngine {
     dt: number,
     isPlayback: boolean,
     activeSpeakerId?: string,
-    activeScene?: SceneItem
+    activeScene?: SceneItem,
+    activeSub?: SubtitleItem
   ) {
     const cfg = rig.config;
     const eff = this.getEffectiveCharacterState(cfg, activeScene);
@@ -1638,7 +1718,6 @@ export class StudioEngine {
 
     // Real-time multi-viseme lip-sync & layered talking gestures (separate eyes/brows + mouth decal!)
     const sceneTime = activeScene ? this.currentTime - activeScene.start : this.currentTime;
-    const activeSub = this.getActiveSubtitle();
     const linkedVoiceActive =
       isPlayback &&
       this.project.audioClips.some(
@@ -2298,53 +2377,103 @@ export class StudioEngine {
 
   private afterDraw(cb: () => void) {
     const gl = this.renderer.getContext() as WebGL2RenderingContext;
-    if (!gl || !gl.fenceSync) {
+    if (!gl || !gl.fenceSync || (typeof gl.isContextLost === 'function' && gl.isContextLost())) {
       this.frameId = window.setTimeout(cb, 80);
       return;
     }
-    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-    gl.flush();
+    let sync: WebGLSync | null = null;
+    try {
+      sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      gl.flush();
+    } catch {
+      this.frameId = window.setTimeout(cb, 80);
+      return;
+    }
+    if (!sync) {
+      this.frameId = window.setTimeout(cb, 80);
+      return;
+    }
+    const deadline = performance.now() + 350;
     const poll = () => {
-      if (this.disposed) return;
-      const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
-      if (state === gl.UNSIGNALED) {
-        this.frameId = window.setTimeout(poll, 5);
+      if (this.disposed) {
+        try {
+          if (sync) gl.deleteSync(sync);
+        } catch {
+          // ignore
+        }
+        return;
+      }
+      let done = true;
+      try {
+        if (typeof gl.isContextLost === 'function' && gl.isContextLost()) {
+          done = true;
+        } else {
+          const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+          done = state !== gl.UNSIGNALED || performance.now() >= deadline;
+        }
+      } catch {
+        done = true;
+      }
+      if (!done) {
+        this.frameId = window.setTimeout(poll, 12);
       } else {
-        if (sync) gl.deleteSync(sync);
-        this.frameId = window.setTimeout(cb, 80);
+        try {
+          if (sync) gl.deleteSync(sync);
+        } catch {
+          // ignore
+        }
+        this.frameId = window.setTimeout(cb, 65);
       }
     };
-    this.frameId = window.setTimeout(poll, 5);
+    this.frameId = window.setTimeout(poll, 12);
+  }
+
+  private scheduleNextTick() {
+    if (this.disposed) return;
+    if (this.isSoftwareGl) {
+      this.afterDraw(() => this.tick());
+    } else {
+      this.frameId = requestAnimationFrame(() => this.tick());
+    }
   }
 
   private tick() {
     if (this.disposed) return;
 
-    const now = performance.now();
-    const dt = Math.min(0.05, Math.max(0.001, (now - this.lastFrameMs) / 1000));
-    this.lastFrameMs = now;
-    if (!this.modelingMode) this.animClockTime += dt;
-    this.audioEnergy = this.audio.getEnergy();
+    try {
+      if (this.contextLost) return;
 
-    if (this.playing) {
-      this.currentTime += dt;
-      const playbackEnd = this.playbackRange?.end ?? this.project.duration;
-      if (this.currentTime >= playbackEnd) {
+      const now = performance.now();
+      const dt = Math.min(0.05, Math.max(0.001, (now - this.lastFrameMs) / 1000));
+      this.lastFrameMs = now;
+      if (!this.modelingMode) this.animClockTime += dt;
+      this.audioEnergy = this.audio.getEnergy();
+
+      if (this.playing) {
+        this.currentTime += dt;
+        const playbackStart = this.playbackRange?.start ?? 0;
+        const playbackEnd = Math.max(
+          playbackStart + 0.1,
+          this.playbackRange?.end ?? this.project.duration
+        );
+        if (this.currentTime >= playbackEnd) {
+          if (this.isExporting) {
+            this.currentTime = this.project.duration;
+            this.recorder?.stop();
+          } else if (this.loop) {
+            this.currentTime = playbackStart;
+            this.audio.stopAllClips();
+          } else {
+            this.currentTime = playbackEnd;
+            this.setPlaying(false);
+          }
+        }
         if (this.isExporting) {
-          this.currentTime = this.project.duration;
-          this.recorder?.stop();
-        } else if (this.loop) {
-          this.currentTime = this.playbackRange?.start ?? 0;
-          this.audio.stopAllClips();
-        } else {
-          this.currentTime = playbackEnd;
-          this.setPlaying(false);
+          this.callbacks.onExportProgress?.(
+            this.currentTime / Math.max(0.1, this.project.duration)
+          );
         }
       }
-      if (this.isExporting) {
-        this.callbacks.onExportProgress?.(this.currentTime / Math.max(0.1, this.project.duration));
-      }
-    }
 
     // Multi-scene active environment, lighting, weather switching + audio clips sync
     const activeScene = this.resolveActiveScene(this.currentTime);
@@ -2369,20 +2498,7 @@ export class StudioEngine {
     const isTraffic = TRAFFIC_PRESETS.has(activePreset);
 
     if (activeScene) {
-      if (this.currentPreset !== activePreset) {
-        if (this.envRig) {
-          this.scene.remove(this.envRig.root);
-          this.envRig.dispose();
-        }
-        this.envRig = this.buildEnvForPreset(activePreset);
-        this.scene.add(this.envRig.root);
-        this.currentPreset = activePreset;
-        this.applyLightingMood(activeMood);
-      }
-      if (this.currentMood !== activeMood) {
-        this.applyLightingMood(activeMood);
-        this.currentMood = activeMood;
-      }
+      this.setActiveEnvironment(activePreset, activeMood);
       this.rainMesh.visible = !this.modelingMode && !isIndoor && activeWeather === 'rain';
       this.petalMesh.visible = !this.modelingMode && !isIndoor && activeWeather === 'wind';
       this.minibus.root.visible = !this.modelingMode && isTraffic && activeScene.busEnabled;
@@ -2413,16 +2529,7 @@ export class StudioEngine {
     }
 
     const activeSub = this.getActiveSubtitle();
-    const sceneLocalAudio = this.project.audioClips.filter(
-      (clip) => !isGlobalAudioClip(clip) && clip.sceneId === activeScene?.id
-    );
-    const globalAudio = this.project.audioClips.filter((clip) => isGlobalAudioClip(clip));
-    this.audio.syncClips(sceneLocalAudio, sceneTime, this.playing, {
-      globalClips: globalAudio,
-      globalTime: this.currentTime,
-      dialogueActive: Boolean(activeSub && activeSub.text.trim()),
-      duckingEnabled: this.project.musicDuckingEnabled !== false,
-    });
+    this.syncAudioForState(activeScene, sceneTime, activeSub);
 
     if (this.playing && activeSub && activeSub.id !== this.lastSubIdForShake) {
       this.lastSubIdForShake = activeSub.id;
@@ -2449,7 +2556,15 @@ export class StudioEngine {
 
     const animTime = this.playing || this.modelingMode ? this.currentTime : this.animClockTime;
     for (const rig of this.characters.values()) {
-      this.updateCharacterPose(rig, animTime, dt, this.playing, activeSub?.speakerId, activeScene);
+      this.updateCharacterPose(
+        rig,
+        animTime,
+        dt,
+        this.playing,
+        activeSub?.speakerId,
+        activeScene,
+        activeSub
+      );
     }
     const crowdActive = isTraffic && (activeScene?.crowdEnabled ?? this.project.crowdEnabled);
     if (crowdActive) {
@@ -2543,7 +2658,7 @@ export class StudioEngine {
     }
 
     // Update wind petals weather
-    if (this.project.weather === 'wind') {
+    if (!isIndoor && activeWeather === 'wind') {
       this.petalPositions.forEach((pt, i) => {
         pt.x += pt.vx * dt;
         pt.y += Math.sin(this.animClockTime * 2 + pt.p) * 0.6 * dt;
@@ -2603,12 +2718,29 @@ export class StudioEngine {
       this.camera.position.y -= oy;
     }
 
-    // Throttle React UI sync so WebGL & MediaRecorder remain silky smooth
+    // Throttle React UI sync and deduplicate idle payloads so playback stays fluid
     const uiInterval = this.isExporting ? 120 : 85;
     if (now - this.lastUiSyncMs > uiInterval) {
       if (this.playing) this.callbacks.onTimeUpdate(this.currentTime);
-      this.callbacks.onBubbleUpdate?.(this.computeBubbleProjection(activeSub));
-      this.callbacks.onTransitionUpdate?.(this.computeTransitionState());
+      const nextBubble = this.computeBubbleProjection(activeSub);
+      const bubbleSig = nextBubble
+        ? `${nextBubble.visible}|${nextBubble.speakerName}|${nextBubble.text}|${nextBubble.x.toFixed(2)}|${nextBubble.y.toFixed(2)}|${nextBubble.progress.toFixed(2)}`
+        : '';
+      if (bubbleSig !== this.lastBubbleSig) {
+        this.lastBubbleSig = bubbleSig;
+        this.callbacks.onBubbleUpdate?.(nextBubble);
+      }
+      const nextTransition = this.computeTransitionState();
+      const transitionSig =
+        nextTransition.type === 'none' || nextTransition.amount <= 0.01
+          ? 'none'
+          : `${nextTransition.type}|${nextTransition.amount.toFixed(2)}`;
+      if (transitionSig !== this.lastTransitionSig) {
+        this.lastTransitionSig = transitionSig;
+        this.callbacks.onTransitionUpdate?.(
+          transitionSig === 'none' ? { type: 'none', amount: 0 } : nextTransition
+        );
+      }
       this.callbacks.onAudioEnergy?.(this.audioEnergy);
       this.lastUiSyncMs = now;
     }
@@ -2620,11 +2752,11 @@ export class StudioEngine {
         // Skip isolated frame hiccup cleanly without crashing MediaRecorder
       }
     }
-
-    if (this.isSoftwareGl) {
-      this.afterDraw(() => this.tick());
-    } else {
-      this.frameId = requestAnimationFrame(() => this.tick());
+    } catch (err) {
+      // Never allow an isolated frame error to kill the animation loop permanently
+      console.error('StudioEngine tick error:', err);
+    } finally {
+      this.scheduleNextTick();
     }
   }
 
@@ -2669,10 +2801,15 @@ export class StudioEngine {
     window.removeEventListener('pointermove', this.onPointerMoveBound);
     window.removeEventListener('pointerup', this.onPointerUpBound);
     this.renderer.domElement.removeEventListener('webglcontextlost', this.onContextLostBound);
+    this.renderer.domElement.removeEventListener('webglcontextrestored', this.onContextRestoredBound);
     this.audio.dispose();
     this.controls.dispose();
     if (this.skyTex) this.skyTex.dispose();
-    if (this.envRig) this.envRig.dispose();
+    for (const rig of this.envCache.values()) {
+      rig.dispose();
+    }
+    this.envCache.clear();
+    this.envRig = null;
     for (const rig of this.characters.values()) disposeCharacterRig(rig);
     for (const objRig of this.sceneObjects.values()) objRig.dispose();
     for (const rig of this.crowdRigs) disposeCharacterRig(rig);
