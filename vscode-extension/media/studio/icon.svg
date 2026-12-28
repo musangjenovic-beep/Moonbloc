@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <rect width="512" height="512" rx="108" fill="#0F1115"/>
+  <rect x="36" y="36" width="440" height="440" rx="84" stroke="#F59E0B" stroke-opacity="0.28" stroke-width="10"/>
+  <!-- 3D Blocky Studio Cube -->
+  <polygon points="256,104 392,182 256,260 120,182" fill="#FCD34D"/>
+  <polygon points="120,182 256,260 256,412 120,334" fill="#F59E0B"/>
+  <polygon points="392,182 256,260 256,412 392,334" fill="#B45309"/>
+  <!-- Play triangle emblem -->
+  <polygon points="222,226 308,274 222,322" fill="#0F1115"/>
+</svg>

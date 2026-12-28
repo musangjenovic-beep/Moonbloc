@@ -24,6 +24,21 @@ interface MockRequestRecord {
 
 function createMockSupabaseFactory() {
   const requests: MockRequestRecord[] = [];
+  const store = new Map<
+    string,
+    { project_id: string; payload: Record<string, unknown>; updated_at: string; deleted_at: string | null }
+  >([
+    [
+      'proj-owned',
+      {
+        project_id: 'proj-owned',
+        payload: { id: 'proj-owned', title: 'My project' },
+        updated_at: '2026-01-01T00:00:00.000Z',
+        deleted_at: null,
+      },
+    ],
+  ]);
+
   const clientFactory: UserClientFactory = (url, publishableKey, accessToken) =>
     createClient(url, publishableKey, {
       auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false },
@@ -43,26 +58,60 @@ function createMockSupabaseFactory() {
             return Response.json(testUser);
           }
           if (parsedUrl.pathname.endsWith('/rest/v1/studio_projects')) {
+            const accept = request.headers.get('accept') || '';
+            const wantsObject = accept.includes('application/vnd.pgrst.object+json');
+            const projectIdParam = parsedUrl.searchParams.get('project_id');
+            const eqProjectId = projectIdParam?.startsWith('eq.')
+              ? projectIdParam.slice(3)
+              : null;
+
             if (request.method === 'GET') {
-              return Response.json([
-                {
-                  project_id: 'proj-owned',
-                  payload: { id: 'proj-owned', title: 'My project' },
-                  updated_at: '2026-01-01T00:00:00.000Z',
-                  deleted_at: null,
-                },
-              ]);
+              if (eqProjectId) {
+                const row = store.get(eqProjectId);
+                if (!row) {
+                  return wantsObject
+                    ? Response.json({ message: 'Not found' }, { status: 406 })
+                    : Response.json([]);
+                }
+                return wantsObject ? Response.json(row) : Response.json([row]);
+              }
+              const rows = [...store.values()].filter((row) =>
+                parsedUrl.searchParams.get('deleted_at') === 'is.null'
+                  ? row.deleted_at === null
+                  : true
+              );
+              return Response.json(rows);
             }
             if (request.method === 'POST') {
-              record.body = await request.json();
-              return Response.json(record.body, { status: 201 });
+              const body = (await request.json()) as {
+                owner_id: string;
+                project_id: string;
+                payload: Record<string, unknown>;
+                updated_at: string;
+                deleted_at: string | null;
+              };
+              record.body = body;
+              const stored = {
+                project_id: body.project_id,
+                payload: body.payload,
+                updated_at: body.updated_at,
+                deleted_at: body.deleted_at,
+              };
+              store.set(body.project_id, stored);
+              return Response.json(wantsObject ? stored : [stored], { status: 201 });
             }
             if (request.method === 'PATCH') {
-              record.body = await request.json();
-              return Response.json({
-                project_id: 'proj-owned',
-                deleted_at: '2026-01-02T00:00:00.000Z',
-              });
+              const body = (await request.json()) as { deleted_at?: string };
+              record.body = body;
+              const row = eqProjectId ? store.get(eqProjectId) : undefined;
+              const updated = {
+                project_id: eqProjectId ?? 'proj-owned',
+                deleted_at: body.deleted_at ?? '2026-01-02T00:00:00.000Z',
+              };
+              if (row) {
+                store.set(row.project_id, { ...row, deleted_at: updated.deleted_at });
+              }
+              return Response.json(wantsObject ? updated : [updated]);
             }
           }
           return Response.json({ message: 'Unexpected test request.' }, { status: 404 });
@@ -256,4 +305,165 @@ test('configuration rejects wildcard CORS and invalid ports', () => {
     () => loadConfig({ FRONTEND_ORIGINS: 'https://studio.example', PORT: '0' }),
     /PORT doit être un entier/
   );
+});
+
+test('MCP endpoint enforces auth and returns 405 for non-POST methods', async () => {
+  const mock = createMockSupabaseFactory();
+  await withServer(async (baseUrl) => {
+    const unauth = await fetch(`${baseUrl}/mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
+    });
+    assert.equal(unauth.status, 401);
+
+    const getRes = await fetch(`${baseUrl}/mcp`, {
+      method: 'GET',
+      headers: { Authorization: 'Bearer test-access-token' },
+    });
+    assert.equal(getRes.status, 405);
+    assert.equal(getRes.headers.get('allow'), 'POST, OPTIONS');
+  }, mock.clientFactory);
+});
+
+test('MCP endpoint handles initialize, tools/list, tools/call lifecycle, and validation errors', async () => {
+  const mock = createMockSupabaseFactory();
+  await withServer(async (baseUrl) => {
+    const call = async (body: unknown) => {
+      const res = await fetch(`${baseUrl}/mcp`, {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer test-access-token',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(body),
+      });
+      assert.equal(res.status, 200);
+      return (await res.json()) as {
+        id: number | string | null;
+        result?: Record<string, unknown>;
+        error?: { code: number; message: string };
+      };
+    };
+
+    const init = await call({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: { protocolVersion: '2025-03-26' },
+    });
+    assert.equal(init.result?.protocolVersion, '2025-03-26');
+
+    const tools = await call({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
+    const toolNames = (tools.result?.tools as { name: string }[]).map((t) => t.name);
+    assert.ok(toolNames.includes('create_project'));
+    assert.ok(toolNames.includes('add_camera_shot'));
+    assert.ok(toolNames.includes('replace_camera_shot'));
+
+    const created = await call({
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'tools/call',
+      params: {
+        name: 'create_project',
+        arguments: { projectId: 'proj-mcp-1', title: 'Histoire MCP', format: '9:16' },
+      },
+    });
+    assert.equal(created.result?.isError, false);
+
+    const addedScene = await call({
+      jsonrpc: '2.0',
+      id: 4,
+      method: 'tools/call',
+      params: {
+        name: 'add_scene',
+        arguments: { projectId: 'proj-mcp-1', name: 'Scène 2', scenePreset: 'concert', duration: 4 },
+      },
+    });
+    assert.equal(addedScene.result?.isError, false);
+    const sceneData = (addedScene.result?.structuredContent as { scene: { id: string; start: number; end: number } }).scene;
+    assert.equal(sceneData.start, 6);
+    assert.equal(sceneData.end, 10);
+
+    const charRes = await call({
+      jsonrpc: '2.0',
+      id: 5,
+      method: 'tools/call',
+      params: {
+        name: 'add_character',
+        arguments: { projectId: 'proj-mcp-1', name: 'Shontel' },
+      },
+    });
+    const charId = (charRes.result?.structuredContent as { character: { id: string } }).character.id;
+
+    const shot1 = await call({
+      jsonrpc: '2.0',
+      id: 6,
+      method: 'tools/call',
+      params: {
+        name: 'add_camera_shot',
+        arguments: { projectId: 'proj-mcp-1', sceneId: sceneData.id, type: 'wide', duration: 1.5 },
+      },
+    });
+    const shot1Id = (shot1.result?.structuredContent as { shot: { id: string; start: number; end: number } }).shot.id;
+    const shot2 = await call({
+      jsonrpc: '2.0',
+      id: 7,
+      method: 'tools/call',
+      params: {
+        name: 'add_camera_shot',
+        arguments: { projectId: 'proj-mcp-1', sceneId: sceneData.id, type: 'extreme_closeup', duration: 1.2, targetCharId: charId },
+      },
+    });
+    const shot2Data = (shot2.result?.structuredContent as { shot: { start: number; end: number; fov: number } }).shot;
+    assert.equal(shot2Data.start, 1.5);
+    assert.equal(shot2Data.end, 2.7);
+    assert.equal(shot2Data.fov, 33);
+
+    const replaced = await call({
+      jsonrpc: '2.0',
+      id: 8,
+      method: 'tools/call',
+      params: {
+        name: 'replace_camera_shot',
+        arguments: { projectId: 'proj-mcp-1', shotId: shot1Id, type: 'closeup', move: 'push_in' },
+      },
+    });
+    assert.equal(
+      (replaced.result?.structuredContent as { shot: { type: string; start: number; end: number } }).shot.type,
+      'closeup'
+    );
+    assert.equal(
+      (replaced.result?.structuredContent as { shot: { end: number } }).shot.end,
+      1.5
+    );
+
+    const badArgs = await call({
+      jsonrpc: '2.0',
+      id: 9,
+      method: 'tools/call',
+      params: {
+        name: 'add_scene',
+        arguments: { projectId: 'bad id with spaces' },
+      },
+    });
+    assert.equal(badArgs.result?.isError, true);
+
+    const unknownMethod = await call({
+      jsonrpc: '2.0',
+      id: 10,
+      method: 'moonbloc/does_not_exist',
+    });
+    assert.equal(unknownMethod.error?.code, -32601);
+
+    const notifRes = await fetch(`${baseUrl}/mcp`, {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer test-access-token',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
+    });
+    assert.equal(notifRes.status, 202);
+  }, mock.clientFactory);
 });

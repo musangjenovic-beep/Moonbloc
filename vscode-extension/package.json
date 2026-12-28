@@ -1,0 +1,86 @@
+{
+  "name": "moonbloc-studio-mcp",
+  "displayName": "Moonbloc Studio — Aperçu 3D & MCP",
+  "description": "Prévisualise en direct les projets vidéo Moonbloc (.moonbloc.json) générés par MCP, capture des images pour l’IA, télécharge le rendu et envoie des demandes de modification au chat IA connecté.",
+  "version": "0.1.0",
+  "publisher": "moonbloc",
+  "engines": {
+    "vscode": "^1.93.0"
+  },
+  "categories": [
+    "Visualization",
+    "Other"
+  ],
+  "activationEvents": [
+    "onCommand:moonbloc.openPreview",
+    "onCommand:moonbloc.configureMcp",
+    "onCommand:moonbloc.createProjectFile",
+    "onCommand:moonbloc.sendEditToAi",
+    "workspaceContains:**/*.moonbloc.json"
+  ],
+  "main": "./extension.js",
+  "scripts": {
+    "copy-studio": "node ./scripts/copy-studio.mjs",
+    "test": "node --test ./tests/mcp-server.test.mjs"
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "moonbloc.openPreview",
+        "title": "Moonbloc : Ouvrir l’aperçu 3D",
+        "icon": "$(play-circle)"
+      },
+      {
+        "command": "moonbloc.configureMcp",
+        "title": "Moonbloc : Configurer MCP dans VS Code",
+        "icon": "$(plug)"
+      },
+      {
+        "command": "moonbloc.createProjectFile",
+        "title": "Moonbloc : Créer un fichier projet (.moonbloc.json)",
+        "icon": "$(new-file)"
+      },
+      {
+        "command": "moonbloc.sendEditToAi",
+        "title": "Moonbloc : Envoyer une modification à l’IA (MCP)",
+        "icon": "$(comment-discussion)"
+      },
+      {
+        "command": "moonbloc.exportVideoInBrowser",
+        "title": "Moonbloc : Ouvrir dans le navigateur (export vidéo)",
+        "icon": "$(globe)"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "moonbloc.openPreview",
+          "when": "resourceExtname == .json && resourceFilename =~ /\\.moonbloc\\.json$/",
+          "group": "navigation"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "moonbloc.openPreview",
+          "when": "resourceFilename =~ /\\.moonbloc\\.json$/",
+          "group": "navigation"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Moonbloc Studio",
+      "properties": {
+        "moonbloc.studioUrl": {
+          "type": "string",
+          "default": "",
+          "description": "URL HTTP(S) optionnelle du studio Moonbloc (sinon utilise media/studio embarqué ou l’aperçu intégré)."
+        },
+        "moonbloc.defaultProjectFile": {
+          "type": "string",
+          "default": "project.moonbloc.json",
+          "description": "Nom du fichier projet .moonbloc.json utilisé par défaut avec le serveur MCP local."
+        }
+      }
+    }
+  }
+}

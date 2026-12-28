@@ -1,0 +1,13 @@
+{
+  "servers": {
+    "moonbloc": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["${workspaceFolder}/vscode-extension/mcp-server.mjs"],
+      "env": {
+        "MOONBLOC_WORKSPACE": "${workspaceFolder}",
+        "MOONBLOC_PROJECT_FILE": "project.moonbloc.json"
+      }
+    }
+  }
+}

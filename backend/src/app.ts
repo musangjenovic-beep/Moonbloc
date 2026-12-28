@@ -5,6 +5,7 @@ import helmet from 'helmet';
 import { createClient, type SupabaseClient, type User } from '@supabase/supabase-js';
 import { z } from 'zod';
 import type { ServerConfig } from './config.js';
+import { getMcpManifest, handleMcpPayload } from './mcp.js';
 
 class OriginNotAllowedError extends Error {}
 class SupabaseRequestError extends Error {}
@@ -140,18 +141,17 @@ export function createApp(
     })
   );
   app.use(express.json({ limit: '8mb' }));
-  app.use(
-    '/api',
-    rateLimit({
-      windowMs: 60_000,
-      limit: 120,
-      standardHeaders: 'draft-8',
-      legacyHeaders: false,
-      handler: (_request, response) => {
-        response.status(429).json({ error: 'Trop de requêtes. Réessayez plus tard.' });
-      },
-    })
-  );
+  const apiRateLimiter = rateLimit({
+    windowMs: 60_000,
+    limit: 120,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    handler: (_request, response) => {
+      response.status(429).json({ error: 'Trop de requêtes. Réessayez plus tard.' });
+    },
+  });
+  app.use('/api', apiRateLimiter);
+  app.use('/mcp', apiRateLimiter);
 
   app.get('/healthz', (_request, response) => {
     response.status(200).json({ status: 'ok' });
@@ -261,6 +261,37 @@ export function createApp(
       response.json({ projectId: data.project_id, deletedAt: data.deleted_at });
     })
   );
+
+  app.get('/api/v1/mcp/info', authenticate, (_request, response) => {
+    response.json(getMcpManifest());
+  });
+
+  app.post(
+    '/mcp',
+    authenticate,
+    asyncRoute(async (request, response) => {
+      const auth = response.locals.auth;
+      if (!auth) {
+        response.status(401).json({ error: 'Authentification requise.' });
+        return;
+      }
+      const result = await handleMcpPayload(request.body, auth);
+      if (result === null) {
+        response.status(202).end();
+        return;
+      }
+      response.status(200).json(result);
+    })
+  );
+
+  app.all('/mcp', (request, response, next) => {
+    if (request.method === 'POST' || request.method === 'OPTIONS') {
+      next();
+      return;
+    }
+    response.setHeader('Allow', 'POST, OPTIONS');
+    response.status(405).json({ error: 'Utilisez POST /mcp (transport Streamable HTTP sans état).' });
+  });
 
   app.use((_request, response) => {
     response.status(404).json({ error: 'Route introuvable.' });

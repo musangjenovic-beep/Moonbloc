@@ -31,6 +31,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Subtitles,
+  Terminal,
   Trash2,
   UserPlus,
   Users,
@@ -43,6 +44,7 @@ import { AnimationPicker } from './components/AnimationPicker';
 import { AuthPage } from './components/AuthPage';
 import { ExportModal } from './components/ExportModal';
 import { HomeHub } from './components/HomeHub';
+import { McpModal } from './components/McpModal';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAControls';
 import { SceneModelerPanel } from './components/SceneModelerPanel';
 import { StudioViewport } from './components/StudioViewport';
@@ -92,6 +94,7 @@ import {
   packClipsSequential,
   resolveEffectiveVisualSettings,
 } from './lib/projectHelpers';
+import { attachVsCodePreviewBridge } from './lib/vscodeBridge';
 import {
   LOCAL_OWNER_ID,
   deleteProject,
@@ -623,6 +626,7 @@ export default function App() {
   });
 
   const [exportOpen, setExportOpen] = useState(false);
+  const [mcpOpen, setMcpOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [exportProgress, setExportProgress] = useState(0);
   const [exportError, setExportError] = useState<string | null>(null);
@@ -1180,6 +1184,27 @@ export default function App() {
     setWorkspaceMode('montage');
     setScreen('studio');
   };
+
+  useEffect(() => {
+    return attachVsCodePreviewBridge({
+      onLoadProject: (incoming) => {
+        const hydrated = hydrateProject(incoming);
+        setProject(hydrated);
+        setSelectedId((prev) =>
+          prev && hydrated.characters.some((c) => c.id === prev)
+            ? prev
+            : hydrated.characters[0]?.id ?? null
+        );
+        setEditingSceneId((prev) =>
+          prev && hydrated.scenes.some((s) => s.id === prev)
+            ? prev
+            : hydrated.scenes[0]?.id ?? null
+        );
+        setScreen('studio');
+      },
+      onCapturePng: () => engineRef.current?.capturePng(),
+    });
+  }, []);
 
   const handleCreateProject = async (title: string, format: AspectFormat, templateId: string) => {
     if (!activeOwnerId) return;
@@ -3391,6 +3416,17 @@ export default function App() {
               </button>
             </>
           )}
+
+          <button
+            type="button"
+            onClick={() => setMcpOpen(true)}
+            title="Connecteur et outils MCP"
+            aria-label="MCP"
+            className="hidden sm:inline-flex h-8 items-center gap-1 rounded-lg border border-sky-400/25 bg-sky-500/10 px-2 text-[11px] font-semibold text-sky-200 hover:bg-sky-500/20 cursor-pointer"
+          >
+            <Terminal className="h-3.5 w-3.5" />
+            <span>MCP</span>
+          </button>
 
           <button
             type="button"
@@ -6302,6 +6338,15 @@ export default function App() {
         onCapturePng={handleCapturePng}
         onCaptureThumbnail={handleCaptureThumbnail}
         onExportProjectJson={handleExportProjectJson}
+      />
+
+      {/* MCP Modal */}
+      <McpModal
+        open={mcpOpen}
+        onClose={() => setMcpOpen(false)}
+        project={project}
+        onApplyProject={(nextProject) => commitProject(() => nextProject)}
+        onNotify={notify}
       />
 
       {/* Subtle Toast */}
