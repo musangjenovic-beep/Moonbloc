@@ -840,13 +840,32 @@ export function createShirtTexture(
   return finalizeColorTexture(canvas, maxAnisotropy);
 }
 
+export interface FaceTraitProfile {
+  irisCore: string;
+  irisMid: string;
+  irisOuter: string;
+  browColor: string;
+  browThickness: number;
+  browArch: number;
+  eyeScaleX: number;
+  eyeScaleY: number;
+  lashWeight: number;
+  lipUpper: string;
+  lipLower: string;
+  lipFullness: number;
+  blushAlpha: number;
+  facialDetail: 'none' | 'freckles' | 'beauty_mark' | 'stubble' | 'beard_trim' | 'mustache';
+  facialHairColor: string;
+}
+
 export function createFaceTexture(
   skinColor: string,
   expression: ExpressionType,
   blinking: boolean,
   maxAnisotropy: number,
   transparentBg = false,
-  includeMouth = true
+  includeMouth = true,
+  traits?: FaceTraitProfile
 ): THREE.CanvasTexture {
   const [canvas, ctx] = makeCanvas(512, 512);
 
@@ -857,15 +876,89 @@ export function createFaceTexture(
     ctx.fillRect(0, 0, 512, 512);
   }
 
-  // Soft healthy radial cheek blush (natural warm subsurface tint)
+  // Soft healthy radial cheek blush (varied subtly per character)
+  const blushAlpha = traits?.blushAlpha ?? 0.24;
   for (const cx of [122, 390]) {
     const blush = ctx.createRadialGradient(cx, 312, 8, cx, 312, 68);
-    blush.addColorStop(0, 'rgba(225, 100, 112, 0.28)');
-    blush.addColorStop(0.55, 'rgba(225, 110, 118, 0.11)');
+    blush.addColorStop(0, `rgba(225, 100, 112, ${blushAlpha})`);
+    blush.addColorStop(0.55, `rgba(225, 110, 118, ${blushAlpha * 0.42})`);
     blush.addColorStop(1, 'rgba(225, 110, 118, 0)');
     ctx.fillStyle = blush;
     ctx.beginPath();
     ctx.ellipse(cx, 312, 68, 44, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Optional subtle facial identity details (freckles, beauty mark, stubble, beard, mustache)
+  if (traits?.facialDetail === 'freckles') {
+    ctx.fillStyle = 'rgba(110, 62, 36, 0.34)';
+    const pts = [
+      [130, 294], [148, 286], [162, 298], [138, 308], [176, 292],
+      [338, 292], [354, 298], [368, 286], [382, 295], [372, 308],
+      [238, 286], [272, 288], [254, 294],
+    ];
+    for (const [fx, fy] of pts) {
+      ctx.beginPath();
+      ctx.arc(fx, fy, 2.8 + ((fx + fy) % 2), 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (traits?.facialDetail === 'beauty_mark') {
+    ctx.fillStyle = 'rgba(42, 24, 18, 0.78)';
+    ctx.beginPath();
+    ctx.arc(332, 326, 4.2, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (traits?.facialDetail === 'stubble') {
+    ctx.fillStyle = traits.facialHairColor;
+    ctx.globalAlpha = 0.24;
+    ctx.beginPath();
+    ctx.ellipse(256, 404, 108, 72, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 0.42;
+    for (let i = 0; i < 240; i++) {
+      const ang = (i * 2.39996) % (Math.PI * 2);
+      const rad = Math.sqrt((i % 120) / 120);
+      const px = 256 + Math.cos(ang) * rad * 98;
+      const py = 408 + Math.sin(ang) * rad * 62;
+      if (Math.hypot(px - 256, py - 368) < 52) continue;
+      ctx.fillRect(px, py, 2.2, 3.2);
+    }
+    ctx.globalAlpha = 1;
+  } else if (traits?.facialDetail === 'beard_trim') {
+    const fCol = traits.facialHairColor;
+    const bGrad = ctx.createLinearGradient(256, 336, 256, 488);
+    bGrad.addColorStop(0, fCol);
+    bGrad.addColorStop(1, '#120d0a');
+    ctx.fillStyle = bGrad;
+    ctx.globalAlpha = 0.88;
+    // Sculpted jaw-hugging short beard
+    ctx.beginPath();
+    ctx.moveTo(132, 314);
+    ctx.quadraticCurveTo(138, 466, 256, 482);
+    ctx.quadraticCurveTo(374, 466, 380, 314);
+    ctx.quadraticCurveTo(352, 392, 316, 412);
+    ctx.quadraticCurveTo(256, 424, 196, 412);
+    ctx.quadraticCurveTo(160, 392, 132, 314);
+    ctx.closePath();
+    ctx.fill();
+    // Neat mustache arch
+    ctx.beginPath();
+    ctx.moveTo(192, 344);
+    ctx.quadraticCurveTo(232, 322, 256, 332);
+    ctx.quadraticCurveTo(280, 322, 320, 344);
+    ctx.quadraticCurveTo(282, 349, 256, 344);
+    ctx.quadraticCurveTo(230, 349, 192, 344);
+    ctx.closePath();
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  } else if (traits?.facialDetail === 'mustache') {
+    ctx.fillStyle = traits.facialHairColor;
+    ctx.beginPath();
+    ctx.moveTo(186, 344);
+    ctx.quadraticCurveTo(226, 318, 256, 330);
+    ctx.quadraticCurveTo(286, 318, 326, 344);
+    ctx.quadraticCurveTo(286, 354, 256, 344);
+    ctx.quadraticCurveTo(226, 354, 186, 344);
+    ctx.closePath();
     ctx.fill();
   }
 
@@ -1017,8 +1110,10 @@ export function createFaceTexture(
     }
 
     const wide = expression === 'shocked' || expression === 'scared' || expression === 'excited';
-    const rx = wide ? 44 : 42;
-    const ry = wide ? 36 : expression === 'angry' ? 25 : 29;
+    const ex = traits?.eyeScaleX ?? 1;
+    const ey = traits?.eyeScaleY ?? 1;
+    const rx = (wide ? 44 : 42) * ex;
+    const ry = (wide ? 36 : expression === 'angry' ? 25 : 29) * ey;
 
     // Clipped almond sclera path
     ctx.save();
@@ -1057,12 +1152,12 @@ export function createFaceTexture(
       ctx.arc(gazeX, gazeY, irisR + 1.5, 0, Math.PI * 2);
       ctx.fill();
 
-      // Rich warm hazel-brown radial iris gradient
+      // Rich per-character radial iris gradient
       const irisGrad = ctx.createRadialGradient(gazeX, gazeY + 3, 3, gazeX, gazeY, irisR);
-      irisGrad.addColorStop(0, '#140c07');
-      irisGrad.addColorStop(0.38, '#5a3319');
-      irisGrad.addColorStop(0.76, '#7a4622');
-      irisGrad.addColorStop(1, '#26150b');
+      irisGrad.addColorStop(0, '#120b07');
+      irisGrad.addColorStop(0.36, traits?.irisCore ?? '#5a3319');
+      irisGrad.addColorStop(0.76, traits?.irisMid ?? '#7a4622');
+      irisGrad.addColorStop(1, traits?.irisOuter ?? '#26150b');
       ctx.fillStyle = irisGrad;
       ctx.beginPath();
       ctx.arc(gazeX, gazeY, irisR, 0, Math.PI * 2);
@@ -1105,19 +1200,20 @@ export function createFaceTexture(
     ctx.fillRect(cx - rx - 4, cy - ry - 4, rx * 2 + 8, 22);
     ctx.restore();
 
-    // Thick dark upper lash line & wing
+    // Thick dark upper lash line & wing (weighted per character)
+    const lashW = traits?.lashWeight ?? 1.0;
     ctx.strokeStyle = '#18100c';
-    ctx.lineWidth = 8.5;
+    ctx.lineWidth = 8.2 * lashW;
     ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(cx - rx - 1, cy + 2);
     ctx.bezierCurveTo(cx - rx * 0.65, cy - ry * 1.18, cx + rx * 0.65, cy - ry * 1.18, cx + rx + 1, cy + 2);
     ctx.stroke();
     // Subtle outer corner lash flick
-    ctx.lineWidth = 5;
+    ctx.lineWidth = 4.6 * lashW;
     ctx.beginPath();
     ctx.moveTo(cx + dir * (rx - 2), cy - 1);
-    ctx.quadraticCurveTo(cx + dir * (rx + 8), cy - 6, cx + dir * (rx + 12), cy - 10);
+    ctx.quadraticCurveTo(cx + dir * (rx + 8), cy - 6, cx + dir * (rx + 12 * lashW), cy - 10 * lashW);
     ctx.stroke();
 
     // Delicate soft lower lash rim
@@ -1139,16 +1235,19 @@ export function createFaceTexture(
   drawEye(172, 232, true);
   drawEye(340, 232, false);
 
-  // Feathered realistic arched eyebrows
+  // Feathered realistic arched eyebrows (unique thickness, arch & tint per character)
+  const browCol = traits?.browColor ?? '#1d140e';
+  const browThick = traits?.browThickness ?? 1.0;
+  const browArch = traits?.browArch ?? 0;
   const drawBrow = (x1: number, y1: number, cx: number, cy: number, x2: number, y2: number) => {
-    ctx.strokeStyle = '#1d140e';
+    ctx.strokeStyle = browCol;
     ctx.lineCap = 'round';
     for (let s = 0; s < 14; s++) {
       const t = s / 13;
       const it = 1 - t;
       const px = it * it * x1 + 2 * it * t * cx + t * t * x2;
-      const py = it * it * y1 + 2 * it * t * cy + t * t * y2;
-      const thickness = (1 - Math.abs(t - 0.38) * 1.1) * 10 + 3;
+      const py = it * it * y1 + 2 * it * t * (cy - browArch) + t * t * y2;
+      const thickness = ((1 - Math.abs(t - 0.38) * 1.1) * 10 + 3) * browThick;
       ctx.lineWidth = Math.max(2, thickness);
       ctx.beginPath();
       ctx.moveTo(px - 2, py + 2);
@@ -1189,7 +1288,8 @@ export function createFaceTexture(
         : expression === 'angry' || expression === 'sad' || expression === 'cry'
         ? 'closed_m'
         : 'rest',
-      expression === 'angry' || expression === 'sad' || expression === 'cry' ? -1 : 1
+      expression === 'angry' || expression === 'sad' || expression === 'cry' ? -1 : 1,
+      traits
     );
   }
 
@@ -1199,14 +1299,21 @@ export function createFaceTexture(
 function drawRealisticMouthOnCtx(
   ctx: CanvasRenderingContext2D,
   viseme: MouthViseme,
-  moodSign = 1
+  moodSign = 1,
+  traits?: FaceTraitProfile
 ) {
   const mx = 256;
   const my = 368;
-  const lipUpper = '#9e4749';
-  const lipLower = '#b65b5e';
+  const lipUpper = traits?.lipUpper ?? '#9e4749';
+  const lipLower = traits?.lipLower ?? '#b65b5e';
   const lipShade = '#5e2326';
   const cavityDark = '#2d0b0d';
+  const lf = traits?.lipFullness ?? 1.0;
+
+  ctx.save();
+  ctx.translate(mx, my);
+  ctx.scale(0.94 + lf * 0.08, lf);
+  ctx.translate(-mx, -my);
 
   const drawLipHighlights = (width: number, lowerY: number) => {
     // Soft glossy reflection on lower lip
@@ -1363,15 +1470,17 @@ function drawRealisticMouthOnCtx(
   } else if (viseme === 'shout') {
     drawCavity(60, 38, 2, true, true);
   }
+  ctx.restore();
 }
 
 export function createMouthVisemeTexture(
   viseme: MouthViseme,
-  maxAnisotropy: number
+  maxAnisotropy: number,
+  traits?: FaceTraitProfile
 ): THREE.CanvasTexture {
   const [canvas, ctx] = makeCanvas(512, 512);
   ctx.clearRect(0, 0, 512, 512);
-  drawRealisticMouthOnCtx(ctx, viseme, 1);
+  drawRealisticMouthOnCtx(ctx, viseme, 1, traits);
   return finalizeColorTexture(canvas, maxAnisotropy);
 }
 
@@ -1941,4 +2050,24 @@ export function createSkinBumpTexture(maxAnisotropy: number): THREE.CanvasTextur
   return tex;
 }
 
-
+/** Procedural diagonal twill / woven fabric bump map so garments read like real tailored cloth. */
+export function createFabricBumpTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(128, 128);
+  ctx.fillStyle = '#808080';
+  ctx.fillRect(0, 0, 128, 128);
+  for (let y = 0; y < 128; y += 2) {
+    for (let x = 0; x < 128; x += 2) {
+      const twill = ((x + y) % 8 < 4 ? 14 : -14) + ((x - y + 128) % 6 < 2 ? 6 : -6);
+      const v = Math.max(92, Math.min(168, 128 + twill));
+      ctx.fillStyle = `rgb(${v},${v},${v})`;
+      ctx.fillRect(x, y, 2, 2);
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.anisotropy = maxAnisotropy;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(3.5, 3.5);
+  tex.needsUpdate = true;
+  return tex;
+}

@@ -2343,6 +2343,35 @@ export class StudioEngine {
     lArmZ -= breath * 0.018;
     rArmZ += breath * 0.018;
 
+    // Naturally present handheld props during calm idle/talk/standing animations so the 5-finger grip is clearly visible
+    const heldProp = rig.config.prop;
+    const isCalmPropPose =
+      resolved.animation === 'idle' ||
+      resolved.animation === 'talk' ||
+      resolved.animation === 'talk_loud' ||
+      resolved.animation === 'talk_walk' ||
+      resolved.animation === 'sit';
+    if (isCalmPropPose && heldProp !== 'none' && heldProp !== 'bag') {
+      if (heldProp === 'briefcase') {
+        rArmZ = Math.max(rArmZ, 0.16);
+      } else if (heldProp === 'mic') {
+        rArmX = THREE.MathUtils.lerp(rArmX, isSpeaker ? -0.82 : -0.58, 0.85);
+        rArmZ = Math.max(rArmZ, 0.14);
+      } else if (heldProp === 'phone') {
+        rArmX = THREE.MathUtils.lerp(rArmX, -0.62, 0.85);
+        rArmZ = Math.max(rArmZ, 0.12);
+      } else if (heldProp === 'bouquet' || heldProp === 'flower') {
+        rArmX = THREE.MathUtils.lerp(rArmX, -0.5, 0.85);
+        rArmZ = Math.max(rArmZ, 0.14);
+      } else if (heldProp === 'scepter') {
+        rArmX = THREE.MathUtils.lerp(rArmX, -0.34, 0.85);
+        rArmZ = Math.max(rArmZ, 0.22);
+      } else if (heldProp === 'umbrella') {
+        rArmX = THREE.MathUtils.lerp(rArmX, -0.26, 0.85);
+        rArmZ = Math.max(rArmZ, 0.24);
+      }
+    }
+
     // Expressive speech-driven head cadence & micro-tilt synced with active lip-sync
     let headZ = Math.sin(t * 1.1 + rig.phaseOffset) * 0.025;
     if (isSpeaker) {
