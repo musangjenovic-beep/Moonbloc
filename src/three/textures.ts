@@ -865,7 +865,8 @@ export function createFaceTexture(
   maxAnisotropy: number,
   transparentBg = false,
   includeMouth = true,
-  traits?: FaceTraitProfile
+  traits?: FaceTraitProfile,
+  includeEyes = true
 ): THREE.CanvasTexture {
   const [canvas, ctx] = makeCanvas(512, 512);
 
@@ -1232,45 +1233,60 @@ export function createFaceTexture(
     }
   };
 
-  drawEye(172, 232, true);
-  drawEye(340, 232, false);
+  if (includeEyes) {
+    drawEye(172, 232, true);
+    drawEye(340, 232, false);
 
-  // Feathered realistic arched eyebrows (unique thickness, arch & tint per character)
-  const browCol = traits?.browColor ?? '#1d140e';
-  const browThick = traits?.browThickness ?? 1.0;
-  const browArch = traits?.browArch ?? 0;
-  const drawBrow = (x1: number, y1: number, cx: number, cy: number, x2: number, y2: number) => {
-    ctx.strokeStyle = browCol;
-    ctx.lineCap = 'round';
-    for (let s = 0; s < 14; s++) {
-      const t = s / 13;
-      const it = 1 - t;
-      const px = it * it * x1 + 2 * it * t * cx + t * t * x2;
-      const py = it * it * y1 + 2 * it * t * (cy - browArch) + t * t * y2;
-      const thickness = ((1 - Math.abs(t - 0.38) * 1.1) * 10 + 3) * browThick;
-      ctx.lineWidth = Math.max(2, thickness);
-      ctx.beginPath();
-      ctx.moveTo(px - 2, py + 2);
-      ctx.lineTo(px + 2, py - 2);
-      ctx.stroke();
+    // Feathered realistic arched eyebrows (unique thickness, arch & tint per character)
+    const browCol = traits?.browColor ?? '#1d140e';
+    const browThick = traits?.browThickness ?? 1.0;
+    const browArch = traits?.browArch ?? 0;
+    const drawBrow = (x1: number, y1: number, cx: number, cy: number, x2: number, y2: number) => {
+      ctx.strokeStyle = browCol;
+      ctx.lineCap = 'round';
+      for (let s = 0; s < 14; s++) {
+        const t = s / 13;
+        const it = 1 - t;
+        const px = it * it * x1 + 2 * it * t * cx + t * t * x2;
+        const py = it * it * y1 + 2 * it * t * (cy - browArch) + t * t * y2;
+        const thickness = ((1 - Math.abs(t - 0.38) * 1.1) * 10 + 3) * browThick;
+        ctx.lineWidth = Math.max(2, thickness);
+        ctx.beginPath();
+        ctx.moveTo(px - 2, py + 2);
+        ctx.lineTo(px + 2, py - 2);
+        ctx.stroke();
+      }
+    };
+
+    if (expression === 'angry') {
+      drawBrow(116, 152, 168, 168, 218, 188);
+      drawBrow(396, 152, 344, 168, 294, 188);
+    } else if (expression === 'sad' || expression === 'cry' || expression === 'scared') {
+      drawBrow(122, 184, 168, 166, 218, 150);
+      drawBrow(390, 184, 344, 166, 294, 150);
+    } else if (expression === 'shocked' || expression === 'excited') {
+      drawBrow(118, 162, 170, 134, 222, 158);
+      drawBrow(394, 162, 342, 134, 290, 158);
+    } else if (expression === 'thinking') {
+      drawBrow(120, 176, 168, 172, 218, 174);
+      drawBrow(294, 164, 344, 136, 396, 164);
+    } else {
+      drawBrow(118, 174, 168, 152, 220, 168);
+      drawBrow(394, 174, 344, 152, 292, 168);
     }
-  };
-
-  if (expression === 'angry') {
-    drawBrow(116, 152, 168, 168, 218, 188);
-    drawBrow(396, 152, 344, 168, 294, 188);
-  } else if (expression === 'sad' || expression === 'cry' || expression === 'scared') {
-    drawBrow(122, 184, 168, 166, 218, 150);
-    drawBrow(390, 184, 344, 166, 294, 150);
-  } else if (expression === 'shocked' || expression === 'excited') {
-    drawBrow(118, 162, 170, 134, 222, 158);
-    drawBrow(394, 162, 342, 134, 290, 158);
-  } else if (expression === 'thinking') {
-    drawBrow(120, 176, 168, 172, 218, 174);
-    drawBrow(294, 164, 344, 136, 396, 164);
   } else {
-    drawBrow(118, 174, 168, 152, 220, 168);
-    drawBrow(394, 174, 344, 152, 292, 168);
+    // When real 3D glossy eyeballs & 3D brows are used, keep soft expressive tear drop if crying/sad
+    if (expression === 'sad' || expression === 'cry') {
+      ctx.fillStyle = 'rgba(125,211,252,0.88)';
+      ctx.beginPath();
+      ctx.ellipse(362, 282, 9, 14, 0.14, 0, Math.PI * 2);
+      ctx.fill();
+      if (expression === 'cry') {
+        ctx.beginPath();
+        ctx.ellipse(150, 282, 9, 14, -0.14, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
   }
 
   // Natural sculpted mouth (omitted when separate viseme decal layer drives live lip-sync)
@@ -2068,6 +2084,204 @@ export function createFabricBumpTexture(maxAnisotropy: number): THREE.CanvasText
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(3.5, 3.5);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/** High-detail glossy Pixar 3D eyeball iris & sclera texture with radial fibers and limbal ring. */
+export function createIrisTexture(
+  coreHex: string,
+  midHex: string,
+  outerHex: string,
+  maxAnisotropy: number
+): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(256, 256);
+  const cx = 128;
+  const cy = 128;
+
+  // Warm slightly ivory sclera (never stark synthetic #ffffff)
+  const scleraGrad = ctx.createRadialGradient(cx, cy, 42, cx, cy, 128);
+  scleraGrad.addColorStop(0, '#fcfaf7');
+  scleraGrad.addColorStop(0.75, '#f2ece5');
+  scleraGrad.addColorStop(1, '#d8cac1');
+  ctx.fillStyle = scleraGrad;
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Outer limbal ring
+  const irisR = 86;
+  ctx.fillStyle = outerHex;
+  ctx.beginPath();
+  ctx.arc(cx, cy, irisR + 5, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Rich radial iris gradient
+  const iGrad = ctx.createRadialGradient(cx, cy + 12, 14, cx, cy, irisR);
+  iGrad.addColorStop(0, midHex);
+  iGrad.addColorStop(0.52, coreHex);
+  iGrad.addColorStop(0.88, outerHex);
+  iGrad.addColorStop(1, '#090706');
+  ctx.fillStyle = iGrad;
+  ctx.beginPath();
+  ctx.arc(cx, cy, irisR, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Fine radial iris fibers
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, irisR, 0, Math.PI * 2);
+  ctx.clip();
+  for (let i = 0; i < 64; i++) {
+    const a = (i / 64) * Math.PI * 2;
+    ctx.strokeStyle = i % 2 === 0 ? 'rgba(255,228,196,0.16)' : 'rgba(12,8,6,0.22)';
+    ctx.lineWidth = i % 3 === 0 ? 2.4 : 1.4;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(a) * 28, cy + Math.sin(a) * 28);
+    ctx.lineTo(cx + Math.cos(a) * (irisR - 2), cy + Math.sin(a) * (irisR - 2));
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Soft lower iris crescent glow (classic Pixar animated eye warmth)
+  const crescent = ctx.createRadialGradient(cx, cy + 44, 6, cx, cy + 44, 54);
+  crescent.addColorStop(0, 'rgba(255,226,184,0.34)');
+  crescent.addColorStop(1, 'rgba(255,226,184,0)');
+  ctx.fillStyle = crescent;
+  ctx.beginPath();
+  ctx.arc(cx, cy, irisR - 2, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Deep crisp pupil
+  ctx.fillStyle = '#070606';
+  ctx.beginPath();
+  ctx.arc(cx, cy, 40, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Subtle upper eyelid cast shadow
+  const shadow = ctx.createLinearGradient(0, cy - irisR - 8, 0, cy - 18);
+  shadow.addColorStop(0, 'rgba(18,10,8,0.42)');
+  shadow.addColorStop(1, 'rgba(18,10,8,0)');
+  ctx.fillStyle = shadow;
+  ctx.fillRect(0, 0, 256, cy - 18);
+
+  // Double glossy studio catchlights
+  ctx.fillStyle = 'rgba(255,255,255,0.96)';
+  ctx.beginPath();
+  ctx.ellipse(cx - 26, cy - 28, 20, 15, -0.45, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.72)';
+  ctx.beginPath();
+  ctx.arc(cx + 28, cy + 26, 9, 0, Math.PI * 2);
+  ctx.fill();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAnisotropy;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/** Washed indigo/tinted denim twill canvas texture with subtle stonewash gradient & seam texture. */
+export function createDenimTexture(baseHex: string, maxAnisotropy: number): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(256, 256);
+  const col = new THREE.Color(baseHex);
+  const r = Math.round(col.r * 255);
+  const g = Math.round(col.g * 255);
+  const b = Math.round(col.b * 255);
+
+  const grad = ctx.createLinearGradient(0, 0, 0, 256);
+  grad.addColorStop(0, `rgb(${Math.max(0, r - 18)},${Math.max(0, g - 16)},${Math.max(0, b - 12)})`);
+  grad.addColorStop(0.45, `rgb(${Math.min(255, r + 24)},${Math.min(255, g + 26)},${Math.min(255, b + 30)})`);
+  grad.addColorStop(1, `rgb(${Math.max(0, r - 22)},${Math.max(0, g - 20)},${Math.max(0, b - 16)})`);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Diagonal indigo/white denim weave threads
+  for (let y = 0; y < 256; y += 2) {
+    ctx.fillStyle = y % 4 === 0 ? 'rgba(255,255,255,0.065)' : 'rgba(10,18,34,0.075)';
+    ctx.fillRect(0, y, 256, 1);
+  }
+  for (let x = -256; x < 512; x += 6) {
+    ctx.strokeStyle = 'rgba(255,255,255,0.045)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x + 256, 256);
+    ctx.stroke();
+  }
+  // Subtle whiskering creases near hips
+  ctx.strokeStyle = 'rgba(255,255,255,0.09)';
+  ctx.lineWidth = 2.5;
+  for (const wy of [58, 76, 94]) {
+    ctx.beginPath();
+    ctx.moveTo(16, wy);
+    ctx.quadraticCurveTo(128, wy + 10, 240, wy - 4);
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAnisotropy;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/** Ribbed knit / cotton fleece micro-bump map for cozy sweatshirts, collars, and fitted tanks. */
+export function createRibbedFabricBumpTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(128, 128);
+  ctx.fillStyle = '#808080';
+  ctx.fillRect(0, 0, 128, 128);
+  for (let x = 0; x < 128; x += 4) {
+    ctx.fillStyle = '#a6a6a6';
+    ctx.fillRect(x, 0, 2, 128);
+    ctx.fillStyle = '#5c5c5c';
+    ctx.fillRect(x + 2, 0, 2, 128);
+  }
+  for (let i = 0; i < 650; i++) {
+    const px = (i * 41) % 128;
+    const py = (i * 73) % 128;
+    const v = 114 + ((i * 23) % 28);
+    ctx.fillStyle = `rgb(${v},${v},${v})`;
+    ctx.fillRect(px, py, 2, 1);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.anisotropy = maxAnisotropy;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(3, 2);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/** Clean close-cropped clipper fade texture blending textured hair smoothly into skin at temples & nape. */
+export function createFadeHairTexture(
+  hairHex: string,
+  skinHex: string,
+  maxAnisotropy: number
+): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(256, 256);
+  const grad = ctx.createLinearGradient(0, 0, 0, 256);
+  grad.addColorStop(0.0, hairHex);
+  grad.addColorStop(0.56, hairHex);
+  grad.addColorStop(0.76, hairHex);
+  grad.addColorStop(0.95, skinHex);
+  grad.addColorStop(1.0, skinHex);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Subtle short clipped hair stipple grain
+  for (let i = 0; i < 2400; i++) {
+    const x = (i * 37 + (i * i) % 19) % 256;
+    const y = (i * 53) % 220;
+    const fadeProb = y < 145 ? 0.28 : Math.max(0.02, 0.24 * (1 - (y - 145) / 80));
+    ctx.fillStyle = i % 2 === 0 ? `rgba(0,0,0,${fadeProb})` : `rgba(255,255,255,${fadeProb * 0.25})`;
+    ctx.fillRect(x, y, 2, 3);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAnisotropy;
   tex.needsUpdate = true;
   return tex;
 }

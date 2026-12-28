@@ -34,20 +34,26 @@ import {
 } from 'lucide-react';
 import {
   ASSET_BLUEPRINTS,
+  BODY_BUILD_OPTIONS,
   BOTTOM_STYLE_OPTIONS,
   CUSTOM_ASSET_COLORS,
   CUSTOM_PART_MATERIALS,
   CUSTOM_PART_SHAPES,
   EXPRESSION_OPTIONS,
+  EYE_COLOR_PALETTE,
+  FACIAL_HAIR_OPTIONS,
   GLASSES_OPTIONS,
   HAIR_COLOR_PALETTE,
   HAIR_OPTIONS,
   HAT_OPTIONS,
+  HEAD_SHAPE_OPTIONS,
+  NOSE_SHAPE_OPTIONS,
   PANTS_PALETTE,
   PATTERN_OPTIONS,
   PROP_OPTIONS,
   SHIRT_PALETTE,
   SHOE_PALETTE,
+  SKIN_DETAIL_OPTIONS,
   SKIN_PALETTE,
   WHEEL_PRESETS,
   buildWheelAssemblyParts,
@@ -65,6 +71,7 @@ import {
 import type {
   BottomStyle,
   CharacterConfig,
+  CharacterMorphConfig,
   CustomAssetCategory,
   CustomAssetMaterial,
   CustomAssetPart,
@@ -94,6 +101,86 @@ const QUICK_LOOKS: {
   swatch: string;
   patch: Partial<CharacterConfig>;
 }[] = [
+  {
+    id: 'studio_boucle',
+    label: 'Studio Bouclé',
+    swatch: '#7b7874',
+    patch: {
+      name: 'Noé Studio',
+      hairStyle: 'curly_afro',
+      hairColor: '#2d1c14',
+      skinColor: '#c48664',
+      shirtPattern: 'sweatshirt',
+      shirtColor: '#7b7874',
+      shirtAccentColor: '#66635f',
+      bottomStyle: 'denim_shorts',
+      pantsColor: '#5c80a6',
+      shoeColor: '#f5f4f0',
+      hat: 'none',
+      glasses: 'none',
+      prop: 'none',
+      expression: 'happy',
+      morph: {
+        bodyBuild: 'pixar',
+        headShape: 'round',
+        noseShape: 'button',
+        eyeSize: 1.12,
+        eyeColor: '#4a2a16',
+        browThickness: 1.25,
+        earSize: 1.08,
+        noseSize: 1.04,
+        jawWidth: 0.96,
+        lipFullness: 1.02,
+        facialHair: 'none',
+        skinDetail: 'none',
+        shoulderWidth: 1.02,
+        waistRatio: 1.0,
+        hipWidth: 0.98,
+        legLength: 0.95,
+        neckLength: 0.96,
+      },
+    },
+  },
+  {
+    id: 'athlete_elance',
+    label: 'Athlète Élancé',
+    swatch: '#1f2329',
+    patch: {
+      name: 'Malik',
+      hairStyle: 'buzzed_fade',
+      hairColor: '#1d1511',
+      skinColor: '#8d5b42',
+      shirtPattern: 'tank',
+      shirtColor: '#1b1d20',
+      shirtAccentColor: '#111315',
+      bottomStyle: 'pants',
+      pantsColor: '#36393f',
+      shoeColor: '#181a1d',
+      hat: 'none',
+      glasses: 'none',
+      prop: 'none',
+      expression: 'curious',
+      morph: {
+        bodyBuild: 'slim_tall',
+        headShape: 'angular',
+        noseShape: 'wide',
+        eyeSize: 1.0,
+        eyeColor: '#3b2112',
+        browThickness: 1.08,
+        earSize: 1.32,
+        noseSize: 1.14,
+        jawWidth: 1.06,
+        lipFullness: 1.22,
+        facialHair: 'none',
+        skinDetail: 'none',
+        shoulderWidth: 1.04,
+        waistRatio: 0.9,
+        hipWidth: 0.92,
+        legLength: 1.14,
+        neckLength: 1.2,
+      },
+    },
+  },
   {
     id: 'bride',
     label: 'Mariée',
@@ -398,6 +485,12 @@ export function CreationStudio({
   // Character handlers
   const updateChar = (patch: Partial<CharacterConfig>) => {
     setCharDraft((prev) => ({ ...prev, ...patch }));
+  };
+  const updateMorph = (patch: Partial<CharacterMorphConfig>) => {
+    setCharDraft((prev) => ({
+      ...prev,
+      morph: { ...(prev.morph ?? {}), ...patch },
+    }));
   };
 
   const handleSelectPattern = (pattern: CharacterConfig['shirtPattern']) => {
@@ -1240,6 +1333,127 @@ export function CreationStudio({
               <ColorField label="Peau" value={charDraft.skinColor} palette={SKIN_PALETTE} onChange={(c) => updateChar({ skinColor: c })} />
               <ColorField label="Cheveux" value={charDraft.hairColor} palette={HAIR_COLOR_PALETTE} onChange={(c) => updateChar({ hairColor: c })} />
               <ColorField label="Chaussures" value={charDraft.shoeColor} palette={SHOE_PALETTE} onChange={(c) => updateChar({ shoeColor: c })} />
+            </div>
+
+            <div className="space-y-2.5 border-t border-white/10 pt-2.5">
+              <div className="flex items-center justify-between">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-sky-300">
+                  Morphologie &amp; Visage
+                </div>
+                <button
+                  type="button"
+                  onClick={() => updateChar({ morph: undefined })}
+                  className="text-[10px] text-white/50 hover:text-amber-300 cursor-pointer"
+                >
+                  Réinitialiser
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                <div>
+                  <label className="mb-1 block text-[10px] text-white/60">Corps</label>
+                  <select
+                    value={charDraft.morph?.bodyBuild ?? 'auto'}
+                    onChange={(e) => updateMorph({ bodyBuild: e.target.value as CharacterMorphConfig['bodyBuild'] })}
+                    className="w-full rounded-md border border-white/15 bg-[#161c2c] px-1.5 py-1 text-[10px] text-white"
+                  >
+                    {BODY_BUILD_OPTIONS.map((opt) => (
+                      <option key={opt.id} value={opt.id}>{opt.label}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-[10px] text-white/60">Visage</label>
+                  <select
+                    value={charDraft.morph?.headShape ?? 'oval'}
+                    onChange={(e) => updateMorph({ headShape: e.target.value as CharacterMorphConfig['headShape'] })}
+                    className="w-full rounded-md border border-white/15 bg-[#161c2c] px-1.5 py-1 text-[10px] text-white"
+                  >
+                    {HEAD_SHAPE_OPTIONS.map((opt) => (
+                      <option key={opt.id} value={opt.id}>{opt.label}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-[10px] text-white/60">Nez</label>
+                  <select
+                    value={charDraft.morph?.noseShape ?? 'button'}
+                    onChange={(e) => updateMorph({ noseShape: e.target.value as CharacterMorphConfig['noseShape'] })}
+                    className="w-full rounded-md border border-white/15 bg-[#161c2c] px-1.5 py-1 text-[10px] text-white"
+                  >
+                    {NOSE_SHAPE_OPTIONS.map((opt) => (
+                      <option key={opt.id} value={opt.id}>{opt.label}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-[10px] text-white/60">Barbe</label>
+                  <select
+                    value={charDraft.morph?.facialHair ?? 'none'}
+                    onChange={(e) => updateMorph({ facialHair: e.target.value as CharacterMorphConfig['facialHair'] })}
+                    className="w-full rounded-md border border-white/15 bg-[#161c2c] px-1.5 py-1 text-[10px] text-white"
+                  >
+                    {FACIAL_HAIR_OPTIONS.map((opt) => (
+                      <option key={opt.id} value={opt.id}>{opt.label}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="col-span-2">
+                  <label className="mb-1 block text-[10px] text-white/60">Détail peau</label>
+                  <select
+                    value={charDraft.morph?.skinDetail ?? 'none'}
+                    onChange={(e) => updateMorph({ skinDetail: e.target.value as CharacterMorphConfig['skinDetail'] })}
+                    className="w-full rounded-md border border-white/15 bg-[#161c2c] px-1.5 py-1 text-[10px] text-white"
+                  >
+                    {SKIN_DETAIL_OPTIONS.map((opt) => (
+                      <option key={opt.id} value={opt.id}>{opt.label}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <ColorField
+                label="Couleur des yeux"
+                value={charDraft.morph?.eyeColor ?? '#3b2112'}
+                palette={EYE_COLOR_PALETTE}
+                onChange={(c) => updateMorph({ eyeColor: c })}
+              />
+
+              <div className="space-y-1.5 pt-0.5">
+                {(
+                  [
+                    { key: 'eyeSize', label: 'Taille yeux', min: 0.75, max: 1.35 },
+                    { key: 'browThickness', label: 'Sourcils', min: 0.6, max: 1.5 },
+                    { key: 'earSize', label: 'Oreilles', min: 0.7, max: 1.55 },
+                    { key: 'noseSize', label: 'Taille nez', min: 0.75, max: 1.4 },
+                    { key: 'jawWidth', label: 'Mâchoire', min: 0.75, max: 1.3 },
+                    { key: 'lipFullness', label: 'Lèvres', min: 0.75, max: 1.4 },
+                    { key: 'shoulderWidth', label: 'Épaules', min: 0.8, max: 1.28 },
+                    { key: 'waistRatio', label: 'Taille (buste)', min: 0.75, max: 1.25 },
+                    { key: 'hipWidth', label: 'Hanches', min: 0.8, max: 1.28 },
+                    { key: 'legLength', label: 'Long. jambes', min: 0.85, max: 1.2 },
+                    { key: 'neckLength', label: 'Long. cou', min: 0.8, max: 1.25 },
+                  ] as const
+                ).map((s) => {
+                  const val = charDraft.morph?.[s.key] ?? 1.0;
+                  return (
+                    <label key={s.key} className="block">
+                      <div className="mb-0.5 flex justify-between text-[10px] text-white/60">
+                        <span>{s.label}</span>
+                        <span className="font-mono text-white/80">{val.toFixed(2)}×</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={s.min}
+                        max={s.max}
+                        step={0.02}
+                        value={val}
+                        onChange={(e) => updateMorph({ [s.key]: Number(e.target.value) })}
+                        className="w-full accent-sky-400"
+                      />
+                    </label>
+                  );
+                })}
+              </div>
             </div>
           </div>
         </div>

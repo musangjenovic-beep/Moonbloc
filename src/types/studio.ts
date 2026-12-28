@@ -65,6 +65,8 @@ export type ExpressionType =
 
 export type HairStyle =
   | 'fade_top'
+  | 'curly_afro'
+  | 'buzzed_fade'
   | 'braids'
   | 'twists'
   | 'flattop'
@@ -111,12 +113,14 @@ export type BottomStyle =
   | 'pants'
   | 'suit_pants'
   | 'shorts'
+  | 'denim_shorts'
   | 'skirt'
   | 'dress'
   | 'wedding_dress';
 
 export type ShirtPattern =
   | 'solid'
+  | 'sweatshirt'
   | 'plaid'
   | 'stripes'
   | 'wax'
@@ -138,6 +142,41 @@ export type ShirtPattern =
   | 'royal'
   | 'uniform'
   | 'custom';
+
+export type BodyBuildType =
+  | 'auto'
+  | 'pixar'
+  | 'slim_tall'
+  | 'athletic'
+  | 'slender'
+  | 'curvy'
+  | 'broad'
+  | 'average';
+
+export type HeadShapeType = 'oval' | 'round' | 'angular' | 'heart';
+export type NoseShapeType = 'button' | 'straight' | 'wide';
+export type FacialHairType = 'none' | 'stubble' | 'mustache' | 'beard_trim';
+export type SkinDetailType = 'none' | 'freckles' | 'beauty_mark';
+
+export interface CharacterMorphConfig {
+  bodyBuild?: BodyBuildType;
+  headShape?: HeadShapeType;
+  eyeSize?: number; // 0.75 .. 1.35
+  eyeColor?: string; // hex
+  browThickness?: number; // 0.6 .. 1.5
+  earSize?: number; // 0.7 .. 1.55
+  noseSize?: number; // 0.75 .. 1.4
+  noseShape?: NoseShapeType;
+  jawWidth?: number; // 0.75 .. 1.3
+  lipFullness?: number; // 0.75 .. 1.4
+  facialHair?: FacialHairType;
+  skinDetail?: SkinDetailType;
+  shoulderWidth?: number; // 0.8 .. 1.28
+  waistRatio?: number; // 0.75 .. 1.25
+  hipWidth?: number; // 0.8 .. 1.28
+  legLength?: number; // 0.85 .. 1.2
+  neckLength?: number; // 0.8 .. 1.25
+}
 
 export type ScenePresetId =
   | 'avenue'
@@ -407,6 +446,7 @@ export interface CharacterConfig {
   shoeColor: string;
   animation: AnimationType;
   expression: ExpressionType;
+  morph?: CharacterMorphConfig;
   voiceProfile?: CharacterVoiceProfile;
   actionClips: CharacterActionClip[];
 }

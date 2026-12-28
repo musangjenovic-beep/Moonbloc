@@ -577,7 +577,8 @@ export class StudioEngine {
           existing.config.bottomStyle !== cfg.bottomStyle ||
           existing.config.customShirtDataUrl !== cfg.customShirtDataUrl ||
           existing.config.pantsColor !== cfg.pantsColor ||
-          existing.config.shoeColor !== cfg.shoeColor;
+          existing.config.shoeColor !== cfg.shoeColor ||
+          JSON.stringify(existing.config.morph ?? null) !== JSON.stringify(cfg.morph ?? null);
 
         if (needsRebuild) {
           this.scene.remove(existing.root);
@@ -1843,6 +1844,77 @@ export class StudioEngine {
       if (rig.faceMaterial.map !== targetFace) rig.faceMaterial.map = targetFace;
       rig.mouthDecal.visible = false;
       rig.mouthDecal.scale.set(1, 1, 1);
+    }
+
+    // Animate real 3D blinking eyelids, subtle organic eye gaze, and sculpted 3D eyebrows!
+    if (rig.eyeRig) {
+      const er = rig.eyeRig;
+      let targetLid = blinking ? er.closedLidRotX : er.openLidRotX;
+      let lBrowYOff = 0;
+      let rBrowYOff = 0;
+      let lBrowRotZ = 0;
+      let rBrowRotZ = 0;
+
+      switch (resolved.expression) {
+        case 'angry':
+          targetLid = blinking ? er.closedLidRotX : er.openLidRotX + 0.22;
+          lBrowYOff = -0.02;
+          rBrowYOff = -0.02;
+          lBrowRotZ = -0.28;
+          rBrowRotZ = 0.28;
+          break;
+        case 'sad':
+        case 'cry':
+          targetLid = blinking ? er.closedLidRotX : er.openLidRotX + 0.16;
+          lBrowYOff = 0.01;
+          rBrowYOff = 0.01;
+          lBrowRotZ = 0.24;
+          rBrowRotZ = -0.24;
+          break;
+        case 'shocked':
+        case 'scared':
+          targetLid = blinking ? er.closedLidRotX : er.openLidRotX - 0.18;
+          lBrowYOff = 0.036;
+          rBrowYOff = 0.036;
+          break;
+        case 'excited':
+        case 'happy':
+          lBrowYOff = 0.016;
+          rBrowYOff = 0.016;
+          break;
+        case 'thinking':
+          lBrowYOff = -0.008;
+          rBrowYOff = 0.028;
+          rBrowRotZ = 0.16;
+          break;
+        case 'sleepy':
+          targetLid = er.openLidRotX + 0.42;
+          lBrowYOff = -0.012;
+          rBrowYOff = -0.012;
+          break;
+        case 'laugh':
+          targetLid = er.closedLidRotX - 0.14;
+          lBrowYOff = 0.02;
+          rBrowYOff = 0.02;
+          break;
+        default:
+          break;
+      }
+
+      const lidLam = blinking ? 30 : 14;
+      er.leftUpperLid.rotation.x = THREE.MathUtils.damp(er.leftUpperLid.rotation.x, targetLid, lidLam, dt);
+      er.rightUpperLid.rotation.x = THREE.MathUtils.damp(er.rightUpperLid.rotation.x, targetLid, lidLam, dt);
+
+      er.leftBrow.position.y = THREE.MathUtils.damp(er.leftBrow.position.y, er.leftBrowBaseY + lBrowYOff, 14, dt);
+      er.rightBrow.position.y = THREE.MathUtils.damp(er.rightBrow.position.y, er.rightBrowBaseY + rBrowYOff, 14, dt);
+      er.leftBrow.rotation.z = THREE.MathUtils.damp(er.leftBrow.rotation.z, lBrowRotZ, 14, dt);
+      er.rightBrow.rotation.z = THREE.MathUtils.damp(er.rightBrow.rotation.z, rBrowRotZ, 14, dt);
+
+      // Subtle living micro-gaze saccades so characters feel truly alive
+      const gazeY = Math.sin(this.animClockTime * 0.85 + rig.phaseOffset) * 0.07;
+      const gazeX = Math.sin(this.animClockTime * 0.6 + rig.phaseOffset * 1.4) * 0.03;
+      er.leftEyeCap.rotation.set(gazeX, gazeY, 0);
+      er.rightEyeCap.rotation.set(gazeX, gazeY, 0);
     }
 
     if (rig.bounceHeight > 0 || rig.bounceVelocity !== 0) {

@@ -109,6 +109,8 @@ export const EXPRESSION_OPTIONS: { id: ExpressionType; label: string }[] = [
 ];
 
 export const HAIR_OPTIONS: { id: HairStyle; label: string }[] = [
+  { id: 'curly_afro', label: 'Bouclé studio' },
+  { id: 'buzzed_fade', label: 'Dégradé net' },
   { id: 'fade_top', label: 'Ondulé' },
   { id: 'braids', label: 'Tresses' },
   { id: 'flattop', label: 'Coupe plate' },
@@ -159,6 +161,7 @@ export const PROP_OPTIONS: { id: PropType; label: string }[] = [
 export const BOTTOM_STYLE_OPTIONS: { id: BottomStyle; label: string }[] = [
   { id: 'pants', label: 'Pantalon' },
   { id: 'suit_pants', label: 'Pantalon costume' },
+  { id: 'denim_shorts', label: 'Short jean revers' },
   { id: 'shorts', label: 'Culotte / Short' },
   { id: 'skirt', label: 'Jupe' },
   { id: 'dress', label: 'Robe longue' },
@@ -191,6 +194,7 @@ export const SHOE_PALETTE = [
 ];
 
 export const PATTERN_OPTIONS: { id: ShirtPattern; label: string }[] = [
+  { id: 'sweatshirt', label: 'Sweat ample' },
   { id: 'solid', label: 'Uni' },
   { id: 'suit', label: 'Costume' },
   { id: 'tuxedo', label: 'Smoking' },
@@ -213,6 +217,54 @@ export const PATTERN_OPTIONS: { id: ShirtPattern; label: string }[] = [
   { id: 'royal', label: 'Roi / Reine' },
   { id: 'uniform', label: 'Uniforme' },
   { id: 'custom', label: 'Perso' },
+];
+
+export const BODY_BUILD_OPTIONS: { id: 'auto' | 'pixar' | 'slim_tall' | 'athletic' | 'slender' | 'curvy' | 'broad' | 'average'; label: string }[] = [
+  { id: 'auto', label: 'Automatique' },
+  { id: 'pixar', label: 'Studio (jeune)' },
+  { id: 'slim_tall', label: 'Élancé fin' },
+  { id: 'athletic', label: 'Athlétique' },
+  { id: 'slender', label: 'Mince' },
+  { id: 'curvy', label: 'Courbé' },
+  { id: 'broad', label: 'Large / Fort' },
+  { id: 'average', label: 'Standard' },
+];
+
+export const HEAD_SHAPE_OPTIONS: { id: 'oval' | 'round' | 'angular' | 'heart'; label: string }[] = [
+  { id: 'round', label: 'Arrondie' },
+  { id: 'oval', label: 'Ovale' },
+  { id: 'angular', label: 'Anguleuse' },
+  { id: 'heart', label: 'Cœur' },
+];
+
+export const NOSE_SHAPE_OPTIONS: { id: 'button' | 'straight' | 'wide'; label: string }[] = [
+  { id: 'button', label: 'Rond doux' },
+  { id: 'straight', label: 'Droit fin' },
+  { id: 'wide', label: 'Large affirmé' },
+];
+
+export const FACIAL_HAIR_OPTIONS: { id: 'none' | 'stubble' | 'mustache' | 'beard_trim'; label: string }[] = [
+  { id: 'none', label: 'Aucune' },
+  { id: 'stubble', label: 'Barbe de 3 jours' },
+  { id: 'mustache', label: 'Moustache' },
+  { id: 'beard_trim', label: 'Barbe taillée' },
+];
+
+export const SKIN_DETAIL_OPTIONS: { id: 'none' | 'freckles' | 'beauty_mark'; label: string }[] = [
+  { id: 'none', label: 'Aucun' },
+  { id: 'freckles', label: 'Taches rousseur' },
+  { id: 'beauty_mark', label: 'Grain de beauté' },
+];
+
+export const EYE_COLOR_PALETTE = [
+  '#3b2112',
+  '#5a3418',
+  '#7c4d21',
+  '#3f4a22',
+  '#1f5446',
+  '#274a72',
+  '#475569',
+  '#16100d',
 ];
 
 export const SCENE_OPTIONS: { id: ScenePresetId; label: string; desc: string }[] = [
