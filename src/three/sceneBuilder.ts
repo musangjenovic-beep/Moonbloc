@@ -1,15 +1,41 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import type { CustomAssetPart, SceneObject, ScenePresetId } from '../types/studio';
-import type { EnvironmentRig } from './models';
+import { buildRealisticPalmTree, buildRealisticShadeTree, type EnvironmentRig } from './models';
 import {
+  createBarkBumpTexture,
+  createBarkTexture,
   createChalkboardTexture,
   createClockTexture,
+  createLeafCanopyTexture,
+  createPalmBarkTexture,
+  createPalmFrondTexture,
   createPosterTexture,
   createSignTexture,
   createTileFloorTexture,
   createWoodFloorTexture,
 } from './textures';
+
+let propBarkTex: THREE.CanvasTexture | null = null;
+let propBarkBumpTex: THREE.CanvasTexture | null = null;
+let propPalmBarkTex: THREE.CanvasTexture | null = null;
+let propLeafCanopyTex: THREE.CanvasTexture | null = null;
+let propPalmFrondTex: THREE.CanvasTexture | null = null;
+
+function ensurePropNatureTextures() {
+  if (!propBarkTex) propBarkTex = createBarkTexture(4);
+  if (!propBarkBumpTex) propBarkBumpTex = createBarkBumpTexture(4);
+  if (!propPalmBarkTex) propPalmBarkTex = createPalmBarkTexture(4);
+  if (!propLeafCanopyTex) propLeafCanopyTex = createLeafCanopyTexture('#2e8b57', '#65c466', 4);
+  if (!propPalmFrondTex) propPalmFrondTex = createPalmFrondTexture(4);
+  return {
+    bark: propBarkTex,
+    barkBump: propBarkBumpTex,
+    palmBark: propPalmBarkTex,
+    leafCanopy: propLeafCanopyTex,
+    palmFrond: propPalmFrondTex,
+  };
+}
 
 export interface SceneObjectRig {
   id: string;
@@ -1105,34 +1131,70 @@ export function createSceneObjectRig(obj: SceneObject): SceneObjectRig {
       break;
     }
     case 'tree': {
-      hitRadius = 1.4;
-      hitHeight = 4.2;
-      const trunk = new THREE.Mesh(track(new THREE.CylinderGeometry(0.24, 0.34, 2.2, 8)), woodMat);
-      trunk.position.y = 1.1;
-      trunk.castShadow = true;
-      root.add(trunk);
-      const foliage = new THREE.Mesh(track(new THREE.DodecahedronGeometry(1.45, 1)), colorMat);
-      foliage.position.y = 3.0;
-      foliage.castShadow = true;
-      root.add(foliage);
+      hitRadius = 1.5;
+      hitHeight = 4.6;
+      const nTex = ensurePropNatureTextures();
+      const barkMat = track(
+        new THREE.MeshStandardMaterial({
+          map: nTex.bark,
+          bumpMap: nTex.barkBump,
+          bumpScale: 0.045,
+          roughness: 0.94,
+        })
+      );
+      const canopyMat = track(
+        new THREE.MeshStandardMaterial({
+          map: nTex.leafCanopy,
+          color: colorMat.color.clone().lerp(new THREE.Color('#ffffff'), 0.4),
+          roughness: 0.86,
+        })
+      );
+      const highlightMat = track(
+        new THREE.MeshStandardMaterial({
+          map: nTex.leafCanopy,
+          color: colorMat.color.clone().lerp(new THREE.Color('#ecfccb'), 0.55),
+          roughness: 0.82,
+        })
+      );
+      const tree = buildRealisticShadeTree(barkMat, canopyMat, highlightMat, 1.0, obj.id.length * 1.37);
+      tree.traverse((child) => {
+        if (child instanceof THREE.Mesh) {
+          track(child.geometry);
+        }
+      });
+      root.add(tree);
       break;
     }
     case 'palm': {
-      hitRadius = 1.4;
-      hitHeight = 5.0;
-      const trunk = new THREE.Mesh(track(new THREE.CylinderGeometry(0.16, 0.28, 4.4, 8)), woodMat);
-      trunk.position.y = 2.2;
-      trunk.castShadow = true;
-      root.add(trunk);
-      for (let i = 0; i < 6; i++) {
-        const a = (i / 6) * Math.PI * 2;
-        const frond = new THREE.Mesh(track(new THREE.BoxGeometry(0.48, 0.1, 2.2)), colorMat);
-        frond.position.set(Math.sin(a) * 0.95, 4.35, Math.cos(a) * 0.95);
-        frond.rotation.y = a;
-        frond.rotation.x = 0.35;
-        frond.castShadow = true;
-        root.add(frond);
-      }
+      hitRadius = 1.6;
+      hitHeight = 5.4;
+      const nTex = ensurePropNatureTextures();
+      const pBarkMat = track(
+        new THREE.MeshStandardMaterial({
+          map: nTex.palmBark,
+          bumpMap: nTex.barkBump,
+          bumpScale: 0.05,
+          roughness: 0.92,
+        })
+      );
+      const pFrondMat = track(
+        new THREE.MeshStandardMaterial({
+          map: nTex.palmFrond,
+          alphaTest: 0.42,
+          side: THREE.DoubleSide,
+          roughness: 0.74,
+        })
+      );
+      const palm = buildRealisticPalmTree(pBarkMat, pFrondMat, 4.8, obj.id.length * 1.13);
+      palm.traverse((child) => {
+        if (child instanceof THREE.Mesh) {
+          track(child.geometry);
+          if (child.material !== pBarkMat && child.material !== pFrondMat && !Array.isArray(child.material)) {
+            track(child.material);
+          }
+        }
+      });
+      root.add(palm);
       break;
     }
     case 'bench': {

@@ -1,14 +1,17 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import type { ScenePresetId } from '../types/studio';
-import type { EnvironmentRig } from './models';
+import { buildRealisticShadeTree, type EnvironmentRig } from './models';
 import {
   createAshlarStoneTexture,
   createAwningTexture,
   createBarberPoleTexture,
+  createBarkBumpTexture,
+  createBarkTexture,
   createBrickTexture,
   createCrosswalkTexture,
   createGrassTexture,
+  createLeafCanopyTexture,
   createMarbleTexture,
   createMenuBoardTexture,
   createRoadTexture,
@@ -823,20 +826,36 @@ export function createExtraEnvironment(
       root.add(hg);
     }
 
-    // Lush roadside trees
-    const trunkMat = track(new THREE.MeshStandardMaterial({ color: '#6b4730', roughness: 0.9 }));
-    const foliageMat = track(new THREE.MeshStandardMaterial({ color: '#22c55e', roughness: 0.76 }));
+    // Lush organic branching roadside trees
+    const rBarkTex = track(createBarkTexture(maxAnisotropy));
+    const rBarkBumpTex = track(createBarkBumpTexture(maxAnisotropy));
+    const rCanopyTex = track(createLeafCanopyTexture('#2e8b57', '#65c466', maxAnisotropy));
+    const trunkMat = track(
+      new THREE.MeshStandardMaterial({
+        map: rBarkTex,
+        bumpMap: rBarkBumpTex,
+        bumpScale: 0.045,
+        roughness: 0.94,
+      })
+    );
+    const foliageMat = track(new THREE.MeshStandardMaterial({ map: rCanopyTex, roughness: 0.86 }));
+    const foliageHiMat = track(new THREE.MeshStandardMaterial({ map: rCanopyTex, color: '#d9f99d', roughness: 0.82 }));
     for (let z = -42; z <= 4; z += 11) {
       for (const sx of [-7.8, 7.8]) {
         if (sx > 0 && z > -36 && z < 2) continue;
-        const t = new THREE.Mesh(track(new THREE.CylinderGeometry(0.22, 0.3, 2.8, 8)), trunkMat);
-        t.position.set(sx, 1.4, z);
-        t.castShadow = true;
-        root.add(t);
-        const f = new THREE.Mesh(track(new THREE.DodecahedronGeometry(1.65, 1)), foliageMat);
-        f.position.set(sx, 3.6, z);
-        f.castShadow = true;
-        root.add(f);
+        const tree = buildRealisticShadeTree(
+          trunkMat,
+          foliageMat,
+          foliageHiMat,
+          0.95 + (Math.abs(z) % 3) * 0.08,
+          sx * 0.3 + z * 0.41
+        );
+        tree.position.set(sx, 0, z);
+        tree.rotation.y = z * 0.5 + sx;
+        tree.traverse((child) => {
+          if (child instanceof THREE.Mesh) track(child.geometry);
+        });
+        root.add(tree);
       }
     }
 

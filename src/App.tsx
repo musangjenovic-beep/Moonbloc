@@ -705,26 +705,47 @@ export default function App() {
       return;
     }
     let active = true;
-    let authEventVersion = 0;
-    const { data: { subscription } } = supabaseClient.auth.onAuthStateChange((_event, session) => {
-      authEventVersion += 1;
+    const applySession = (session: { user: User } | null) => {
       if (!active) return;
       setAuthUser(session?.user ?? null);
-      setAuthError('');
+      if (session?.user) setAuthError('');
       setAuthReady(true);
+    };
+
+    const { data: { subscription } } = supabaseClient.auth.onAuthStateChange((event, session) => {
+      if (!active) return;
+      // Avoid flashing login screen if a transient refresh event lacks a session before sign-out
+      if (event === 'SIGNED_OUT') {
+        applySession(null);
+        return;
+      }
+      if (session || event === 'INITIAL_SESSION') {
+        applySession(session);
+      }
     });
+
     void supabaseClient.auth.getSession().then(({ data, error }) => {
-      if (!active || authEventVersion > 0) return;
+      if (!active) return;
       if (error) throw error;
-      setAuthUser(data.session?.user ?? null);
-      setAuthReady(true);
+      applySession(data.session);
     }).catch((error: unknown) => {
-      if (!active || authEventVersion > 0) return;
+      if (!active) return;
       setAuthError(error instanceof Error ? error.message : 'La session Supabase est inaccessible.');
       setAuthReady(true);
     });
+
+    const handleVisibility = () => {
+      if (document.visibilityState !== 'visible' || !supabaseClient) return;
+      void supabaseClient.auth.getSession().then(({ data }) => {
+        if (!active || !data.session) return;
+        setAuthUser((prev) => (prev?.id === data.session?.user.id ? prev : data.session?.user ?? null));
+      });
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
     return () => {
       active = false;
+      document.removeEventListener('visibilitychange', handleVisibility);
       subscription.unsubscribe();
     };
   }, []);

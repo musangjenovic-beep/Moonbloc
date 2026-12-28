@@ -1765,6 +1765,7 @@ export class StudioEngine {
     const blinkCycle = (this.animClockTime + rig.phaseOffset * 1.7) % 4.2;
     const blinking = blinkCycle > 4.04;
 
+    let activeMouthOpenness = 0;
     if (isSpeaker) {
       const subForChar = activeSub?.speakerId === cfg.id ? activeSub : undefined;
       const viseme = computeMouthViseme({
@@ -1783,10 +1784,65 @@ export class StudioEngine {
       const mouthTex = rig.getMouthTexture(viseme);
       if (rig.mouthMaterial.map !== mouthTex) rig.mouthMaterial.map = mouthTex;
       rig.mouthDecal.visible = true;
+
+      // Smooth damped mouth shape transitions centered directly on the lips
+      let targetMX = 1.0;
+      let targetMY = 1.0;
+      switch (viseme) {
+        case 'closed_m':
+          targetMX = 1.02;
+          targetMY = 0.88;
+          activeMouthOpenness = 0.08;
+          break;
+        case 'slight':
+          targetMX = 1.0;
+          targetMY = 1.02;
+          activeMouthOpenness = 0.28;
+          break;
+        case 'mid':
+          targetMX = 1.03;
+          targetMY = 1.08;
+          activeMouthOpenness = 0.55;
+          break;
+        case 'wide_a':
+          targetMX = 1.05;
+          targetMY = 1.15;
+          activeMouthOpenness = 0.82;
+          break;
+        case 'round_o':
+          targetMX = 0.9;
+          targetMY = 1.14;
+          activeMouthOpenness = 0.68;
+          break;
+        case 'teeth_f':
+          targetMX = 1.07;
+          targetMY = 1.0;
+          activeMouthOpenness = 0.36;
+          break;
+        case 'smile_talk':
+          targetMX = 1.1;
+          targetMY = 1.06;
+          activeMouthOpenness = 0.5;
+          break;
+        case 'shout':
+          targetMX = 1.09;
+          targetMY = 1.2;
+          activeMouthOpenness = 1.0;
+          break;
+        default:
+          targetMX = 0.98;
+          targetMY = 0.94;
+          activeMouthOpenness = 0.0;
+          break;
+      }
+      const boost = 1 + this.audioEnergy * 0.08;
+      rig.mouthDecal.scale.x = THREE.MathUtils.damp(rig.mouthDecal.scale.x, targetMX, 19, dt);
+      rig.mouthDecal.scale.y = THREE.MathUtils.damp(rig.mouthDecal.scale.y, targetMY * boost, 19, dt);
     } else {
       const targetFace = rig.getFaceTexture(resolved.expression, blinking);
       if (rig.faceMaterial.map !== targetFace) rig.faceMaterial.map = targetFace;
       rig.mouthDecal.visible = false;
+      rig.mouthDecal.scale.set(1, 1, 1);
     }
 
     if (rig.bounceHeight > 0 || rig.bounceVelocity !== 0) {
@@ -2281,28 +2337,42 @@ export class StudioEngine {
       }
     }
 
-    // Layered expressive speaking hand gesture so characters talk naturally WITHOUT losing their body motion!
-    if (isSpeaker && resolved.animation !== 'talk' && resolved.animation !== 'talk_loud') {
-      rArmX += -0.35 + Math.sin(t * 11 + rig.phaseOffset) * 0.18;
-      rArmZ += 0.12 + Math.cos(t * 9) * 0.08;
+    // Continuous gentle breathing + subtle natural shoulder sway
+    const breath = Math.sin(t * 2.15 + rig.phaseOffset);
+    bodyY += breath * 0.014;
+    lArmZ -= breath * 0.018;
+    rArmZ += breath * 0.018;
+
+    // Expressive speech-driven head cadence & micro-tilt synced with active lip-sync
+    let headZ = Math.sin(t * 1.1 + rig.phaseOffset) * 0.025;
+    if (isSpeaker) {
+      headX += activeMouthOpenness * 0.06 + Math.sin(t * 6.5 + rig.phaseOffset) * 0.045;
+      headY += Math.sin(t * 2.8 + rig.phaseOffset * 1.4) * 0.065;
+      headZ += Math.sin(t * 3.4 + rig.phaseOffset) * 0.055;
+      if (resolved.animation !== 'talk' && resolved.animation !== 'talk_loud') {
+        rArmX += -0.32 + Math.sin(t * 8.5 + rig.phaseOffset) * 0.14;
+        rArmZ += 0.1 + Math.cos(t * 7.2 + rig.phaseOffset) * 0.065;
+      }
     }
 
     if (rig.waveBoost > 0.01) {
       rArmZ = THREE.MathUtils.lerp(rArmZ, 2.55 + Math.sin(phase * 3) * 0.4, rig.waveBoost);
     }
 
-    const lam = 12;
-    rig.bodyPivot.position.y = THREE.MathUtils.damp(rig.bodyPivot.position.y, bodyY, lam, dt);
-    rig.bodyPivot.rotation.x = THREE.MathUtils.damp(rig.bodyPivot.rotation.x, bodyTiltX, lam, dt);
-    rig.bodyPivot.rotation.y = THREE.MathUtils.damp(rig.bodyPivot.rotation.y, bodyTwistY, lam, dt);
-    rig.headPivot.rotation.x = THREE.MathUtils.damp(rig.headPivot.rotation.x, headX, lam, dt);
-    rig.headPivot.rotation.y = THREE.MathUtils.damp(rig.headPivot.rotation.y, headY, lam, dt);
-    rig.leftArmPivot.rotation.x = THREE.MathUtils.damp(rig.leftArmPivot.rotation.x, lArmX, lam, dt);
-    rig.leftArmPivot.rotation.z = THREE.MathUtils.damp(rig.leftArmPivot.rotation.z, lArmZ, lam, dt);
-    rig.rightArmPivot.rotation.x = THREE.MathUtils.damp(rig.rightArmPivot.rotation.x, rArmX, lam, dt);
-    rig.rightArmPivot.rotation.z = THREE.MathUtils.damp(rig.rightArmPivot.rotation.z, rArmZ, lam, dt);
-    rig.leftLegPivot.rotation.x = THREE.MathUtils.damp(rig.leftLegPivot.rotation.x, lLegX, lam, dt);
-    rig.rightLegPivot.rotation.x = THREE.MathUtils.damp(rig.rightLegPivot.rotation.x, rLegX, lam, dt);
+    const bodyLam = 10.5;
+    const headLam = 12.5;
+    rig.bodyPivot.position.y = THREE.MathUtils.damp(rig.bodyPivot.position.y, bodyY, bodyLam, dt);
+    rig.bodyPivot.rotation.x = THREE.MathUtils.damp(rig.bodyPivot.rotation.x, bodyTiltX, bodyLam, dt);
+    rig.bodyPivot.rotation.y = THREE.MathUtils.damp(rig.bodyPivot.rotation.y, bodyTwistY, bodyLam, dt);
+    rig.headPivot.rotation.x = THREE.MathUtils.damp(rig.headPivot.rotation.x, headX, headLam, dt);
+    rig.headPivot.rotation.y = THREE.MathUtils.damp(rig.headPivot.rotation.y, headY, headLam, dt);
+    rig.headPivot.rotation.z = THREE.MathUtils.damp(rig.headPivot.rotation.z, headZ, headLam, dt);
+    rig.leftArmPivot.rotation.x = THREE.MathUtils.damp(rig.leftArmPivot.rotation.x, lArmX, bodyLam, dt);
+    rig.leftArmPivot.rotation.z = THREE.MathUtils.damp(rig.leftArmPivot.rotation.z, lArmZ, bodyLam, dt);
+    rig.rightArmPivot.rotation.x = THREE.MathUtils.damp(rig.rightArmPivot.rotation.x, rArmX, bodyLam, dt);
+    rig.rightArmPivot.rotation.z = THREE.MathUtils.damp(rig.rightArmPivot.rotation.z, rArmZ, bodyLam, dt);
+    rig.leftLegPivot.rotation.x = THREE.MathUtils.damp(rig.leftLegPivot.rotation.x, lLegX, bodyLam, dt);
+    rig.rightLegPivot.rotation.x = THREE.MathUtils.damp(rig.rightLegPivot.rotation.x, rLegX, bodyLam, dt);
   }
 
   public refreshSize() {
