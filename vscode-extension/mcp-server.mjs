@@ -35,13 +35,20 @@ const AUTO_SHOT_LABEL_RE = /^(Large|Moyen|Amér\.|Gros|TGP|Épaule|2P|Plongée|C
 const VFX_TYPES = ['confetti', 'hearts', 'stars', 'lightning', 'smoke'];
 const SUBTITLE_STYLES = ['tiktok-yellow', 'white-pop', 'cyan-glow', 'banner'];
 
+function normalizeForCompare(p) {
+  const resolved = path.resolve(p);
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
 function resolveInsideWorkspace(relOrName) {
   if (typeof relOrName !== 'string' || !relOrName.trim()) {
     throw new Error('Chemin de fichier invalide.');
   }
   const resolved = path.resolve(workspaceRoot, relOrName.trim());
-  const prefix = workspaceRoot.endsWith(path.sep) ? workspaceRoot : `${workspaceRoot}${path.sep}`;
-  if (resolved !== workspaceRoot && !resolved.startsWith(prefix)) {
+  const rootCmp = normalizeForCompare(workspaceRoot);
+  const targetCmp = normalizeForCompare(resolved);
+  const prefix = rootCmp.endsWith(path.sep) ? rootCmp : `${rootCmp}${path.sep}`;
+  if (targetCmp !== rootCmp && !targetCmp.startsWith(prefix)) {
     throw new Error('Accès refusé : le fichier doit rester dans le dossier du projet ouvert.');
   }
   return resolved;

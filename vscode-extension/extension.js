@@ -108,17 +108,27 @@ async function ensureStaticServer(studioDir) {
   return staticServerUrl;
 }
 
-function getWorkspaceRoot() {
+function normalizeForCompare(p) {
+  const resolved = path.resolve(p);
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+function getWorkspaceRoot(explicitUri) {
   const folder = vscode.workspace.workspaceFolders?.[0];
-  return folder ? folder.uri.fsPath : undefined;
+  if (folder) return folder.uri.fsPath;
+  const candidate = explicitUri?.fsPath || vscode.window.activeTextEditor?.document?.uri?.fsPath;
+  if (candidate && candidate.toLowerCase().endsWith('.moonbloc.json')) {
+    return path.dirname(candidate);
+  }
+  return undefined;
 }
 
 function resolveInsideWorkspace(workspaceRoot, targetPath) {
   const resolved = path.resolve(workspaceRoot, targetPath);
-  const prefix = workspaceRoot.endsWith(path.sep)
-    ? workspaceRoot
-    : `${workspaceRoot}${path.sep}`;
-  if (resolved !== workspaceRoot && !resolved.startsWith(prefix)) {
+  const rootCmp = normalizeForCompare(workspaceRoot);
+  const targetCmp = normalizeForCompare(resolved);
+  const prefix = rootCmp.endsWith(path.sep) ? rootCmp : `${rootCmp}${path.sep}`;
+  if (targetCmp !== rootCmp && !targetCmp.startsWith(prefix)) {
     throw new Error('Le chemin doit rester à l’intérieur du workspace ouvert.');
   }
   return resolved;
@@ -215,9 +225,23 @@ function createStarterProject(title = 'Projet Moonbloc MCP') {
 }
 
 async function resolveProjectFile(explicitUri) {
-  const workspaceRoot = getWorkspaceRoot();
+  const workspaceRoot = getWorkspaceRoot(explicitUri);
   if (!workspaceRoot) {
-    vscode.window.showWarningMessage('Ouvrez un dossier de travail dans VS Code pour utiliser Moonbloc.');
+    const choice = await vscode.window.showWarningMessage(
+      'Ouvrez un dossier de travail dans VS Code pour utiliser Moonbloc.',
+      'Ouvrir un dossier…'
+    );
+    if (choice === 'Ouvrir un dossier…') {
+      const picked = await vscode.window.showOpenDialog({
+        canSelectFolders: true,
+        canSelectFiles: false,
+        canSelectMany: false,
+        openLabel: 'Ouvrir le dossier Moonbloc',
+      });
+      if (picked && picked[0]) {
+        await vscode.commands.executeCommand('vscode.openFolder', picked[0]);
+      }
+    }
     return undefined;
   }
   if (explicitUri?.fsPath && explicitUri.fsPath.endsWith('.json')) {
@@ -281,7 +305,9 @@ async function sendPromptToAiChat(userRequest, context = {}) {
 }
 
 function savePreviewPngDataUrl(dataUrl) {
-  const workspaceRoot = getWorkspaceRoot();
+  const workspaceRoot = getWorkspaceRoot(
+    activeProjectPath ? { fsPath: activeProjectPath } : undefined
+  );
   if (!workspaceRoot) throw new Error('Aucun workspace ouvert.');
   if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/png;base64,')) {
     throw new Error('Format de capture PNG invalide.');
@@ -638,6 +664,17 @@ function buildHtml({ webview, localStudioUrl, studioUrl, projectFileName }) {
     aiInput.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') submitAiEdit();
     });
+
+    if (frame) {
+      frame.addEventListener('load', () => {
+        if (currentProject && frame.contentWindow) {
+          frame.contentWindow.postMessage(
+            { type: 'moonbloc:loadProject', project: currentProject, fileName: fileLabel.textContent || '' },
+            '*'
+          );
+        }
+      });
+    }
 
     vscode.postMessage({ type: 'ready' });
   </script>
