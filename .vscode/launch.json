@@ -2,7 +2,7 @@
   "version": "0.2.0",
   "configurations": [
     {
-      "name": "Lancer l'extension Moonbloc",
+      "name": "Lancer l’extension Moonbloc",
       "type": "extensionHost",
       "request": "launch",
       "args": [
