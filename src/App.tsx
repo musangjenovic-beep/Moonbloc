@@ -1203,6 +1203,10 @@ export default function App() {
         setScreen('studio');
       },
       onCapturePng: () => engineRef.current?.capturePng(),
+      onSeek: (time) => {
+        engineRef.current?.setPlaying(false);
+        engineRef.current?.seek(time);
+      },
     });
   }, []);
 

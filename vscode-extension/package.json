@@ -2,7 +2,7 @@
   "name": "moonbloc-studio-mcp",
   "displayName": "Moonbloc Studio — Aperçu 3D & MCP",
   "description": "Prévisualise en direct les projets vidéo Moonbloc (.moonbloc.json) générés par MCP, capture des images pour l’IA, télécharge le rendu et envoie des demandes de modification au chat IA connecté.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "moonbloc",
   "engines": {
     "vscode": "^1.93.0"

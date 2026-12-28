@@ -11,6 +11,7 @@ import { packClipsSequential } from './projectHelpers';
 import type {
   AnimationType,
   AspectFormat,
+  AudioClip,
   CameraMoveType,
   CameraShot,
   CameraShotTransition,
@@ -20,7 +21,10 @@ import type {
   ExpressionType,
   LightingMood,
   SceneItem,
+  SceneObject,
+  SceneObjectType,
   ScenePresetId,
+  SfxId,
   StudioProject,
   SubtitleItem,
   SubtitleStyle,
@@ -83,6 +87,66 @@ export const LOCAL_MCP_TOOLS: McpToolSpec[] = [
     description: 'Ajouter un effet visuel (confetti, hearts, stars, lightning, smoke).',
     exampleArgs: { type: 'confetti', duration: 2.2, intensity: 1 },
   },
+  {
+    name: 'add_audio_clip',
+    description: 'Ajouter une piste audio ou un SFX intégré (klaxon, rire, choc, applaudissements, whoosh, pop, tonnerre, victoire, sifflet, notif).',
+    exampleArgs: { kind: 'sfx', sfxId: 'pop', start: 0.5, duration: 1.2, volume: 0.9 },
+  },
+  {
+    name: 'delete_audio_clip',
+    description: 'Supprimer une piste audio ou un SFX individuel.',
+    exampleArgs: { audioId: 'aud-id' },
+  },
+  {
+    name: 'delete_scene',
+    description: 'Supprimer une scène individuellement (et ses éléments liés).',
+    exampleArgs: { sceneId: 'scene-id' },
+  },
+  {
+    name: 'delete_character',
+    description: 'Supprimer un personnage individuellement du projet.',
+    exampleArgs: { characterId: 'char-id' },
+  },
+  {
+    name: 'delete_camera_shot',
+    description: 'Supprimer un plan caméra individuel et recoller les plans restants.',
+    exampleArgs: { shotId: 'shot-id' },
+  },
+  {
+    name: 'delete_action_clip',
+    description: 'Supprimer une action d’un personnage et recoller les actions restantes.',
+    exampleArgs: { characterId: 'char-id', actionId: 'act-id' },
+  },
+  {
+    name: 'delete_subtitle',
+    description: 'Supprimer un dialogue / sous-titre individuel.',
+    exampleArgs: { subtitleId: 'sub-id' },
+  },
+  {
+    name: 'delete_vfx_clip',
+    description: 'Supprimer un effet visuel individuel.',
+    exampleArgs: { vfxId: 'vfx-id' },
+  },
+  {
+    name: 'add_scene_object',
+    description: 'Ajouter un objet 3D dans une scène (arbre, banc, table, chaise, voiture, lampe, enceinte, ballon…).',
+    exampleArgs: { type: 'tree', x: 3, z: -3, scale: 1 },
+  },
+  {
+    name: 'delete_scene_object',
+    description: 'Supprimer un objet 3D individuel.',
+    exampleArgs: { objectId: 'obj-id' },
+  },
+];
+
+const SFX_IDS_LIST: readonly SfxId[] = [
+  'klaxon', 'rire', 'choc', 'applaudissements', 'whoosh',
+  'pop', 'tonnerre', 'victoire', 'sifflet', 'notif',
+];
+
+const OBJECT_TYPES_LIST: readonly SceneObjectType[] = [
+  'car_red', 'car_yellow', 'house', 'kiosk', 'tree', 'palm', 'bench',
+  'table', 'chair', 'streetlamp', 'speaker', 'ball', 'fountain_mini', 'crate',
 ];
 
 export interface McpExecutionResult {
@@ -544,6 +608,195 @@ export function executeLocalMcpTool(
             vfxClips: [...(project.vfxClips || []), vfx],
             updatedAt: Date.now(),
           },
+        };
+      }
+
+      case 'add_audio_clip': {
+        const kind = args.kind === 'sfx' || args.kind === 'music' || args.kind === 'voiceover' ? args.kind : null;
+        if (!kind) throw new Error('Type audio invalide (sfx, music, voiceover).');
+        const sfxId = kind === 'sfx'
+          ? (isString(args.sfxId) && SFX_IDS_LIST.includes(args.sfxId as SfxId) ? (args.sfxId as SfxId) : 'pop')
+          : undefined;
+        const scope: 'scene' | 'global' = args.scope === 'global' || args.scope === 'scene'
+          ? args.scope
+          : kind === 'music' ? 'global' : 'scene';
+        const sceneInfo = scope === 'scene' ? getSceneAndDuration(project, args.sceneId) : null;
+        const maxDur = sceneInfo ? sceneInfo.duration : Math.max(1, project.duration);
+        const start = isFiniteNum(args.start) ? Math.max(0, Math.min(Math.max(0, maxDur - 0.2), args.start)) : 0;
+        const span = isFiniteNum(args.duration) ? Math.max(0.2, Math.min(MAX_VIDEO_DURATION, args.duration)) : kind === 'sfx' ? 1.2 : Math.min(maxDur, 6);
+        const clip: AudioClip = {
+          id: makeId('aud'),
+          ...(sceneInfo ? { sceneId: sceneInfo.scene.id } : {}),
+          scope,
+          ...(isString(args.speakerId) ? { speakerId: args.speakerId } : {}),
+          name: isString(args.name) && args.name.trim() ? args.name.trim().slice(0, 60) : sfxId ? `SFX ${sfxId}` : kind === 'music' ? 'Musique de fond' : 'Voix off',
+          kind,
+          start: Number(start.toFixed(2)),
+          end: Number(Math.min(maxDur, start + span).toFixed(2)),
+          offset: isFiniteNum(args.offset) ? Math.max(0, args.offset) : 0,
+          volume: isFiniteNum(args.volume) ? Math.max(0, Math.min(1.5, args.volume)) : kind === 'music' ? 0.45 : 0.9,
+          fadeIn: isFiniteNum(args.fadeIn) ? Math.max(0, Math.min(5, args.fadeIn)) : kind === 'music' ? 0.5 : 0,
+          fadeOut: isFiniteNum(args.fadeOut) ? Math.max(0, Math.min(5, args.fadeOut)) : kind === 'music' ? 0.8 : 0,
+          ...(sfxId ? { sfxId } : {}),
+          color: kind === 'sfx' ? '#f59e0b' : kind === 'music' ? '#8b5cf6' : '#10b981',
+        };
+        return {
+          ok: true,
+          message: `Piste audio « ${clip.name} » ajoutée.`,
+          data: { audioId: clip.id },
+          nextProject: { ...project, audioEnabled: true, audioClips: [...(project.audioClips || []), clip], updatedAt: Date.now() },
+        };
+      }
+
+      case 'delete_audio_clip': {
+        if (!isString(args.audioId)) throw new Error('Le champ "audioId" est obligatoire.');
+        const list = project.audioClips || [];
+        if (!list.some((a) => a.id === args.audioId)) throw new Error('Piste audio introuvable.');
+        return {
+          ok: true,
+          message: 'Piste audio supprimée.',
+          nextProject: { ...project, audioClips: list.filter((a) => a.id !== args.audioId), updatedAt: Date.now() },
+        };
+      }
+
+      case 'delete_scene': {
+        if (!isString(args.sceneId)) throw new Error('Le champ "sceneId" est obligatoire.');
+        if (project.scenes.length <= 1) throw new Error('Impossible de supprimer la dernière scène du projet.');
+        if (!project.scenes.some((s) => s.id === args.sceneId)) throw new Error('Scène introuvable.');
+        const packed = packScenesLocal(project.scenes.filter((s) => s.id !== args.sceneId));
+        return {
+          ok: true,
+          message: 'Scène supprimée et timeline recollée.',
+          nextProject: {
+            ...project,
+            scenes: packed.scenes,
+            duration: packed.duration,
+            cameraShots: (project.cameraShots || []).filter((s) => s.sceneId !== args.sceneId),
+            subtitles: project.subtitles.filter((s) => s.sceneId !== args.sceneId),
+            vfxClips: (project.vfxClips || []).filter((v) => v.sceneId !== args.sceneId),
+            audioClips: (project.audioClips || []).filter((a) => a.sceneId !== args.sceneId),
+            sceneObjects: (project.sceneObjects || []).filter((o) => o.sceneId !== args.sceneId),
+            characters: project.characters.map((c) => ({ ...c, actionClips: c.actionClips.filter((a) => a.sceneId !== args.sceneId) })),
+            updatedAt: Date.now(),
+          },
+        };
+      }
+
+      case 'delete_character': {
+        if (!isString(args.characterId)) throw new Error('Le champ "characterId" est obligatoire.');
+        if (!project.characters.some((c) => c.id === args.characterId)) throw new Error('Personnage introuvable.');
+        return {
+          ok: true,
+          message: 'Personnage supprimé.',
+          nextProject: {
+            ...project,
+            characters: project.characters.filter((c) => c.id !== args.characterId),
+            scenes: project.scenes.map((s) => {
+              if (!s.characterStates || !(args.characterId as string in s.characterStates)) return s;
+              const nextStates = { ...s.characterStates };
+              delete nextStates[args.characterId as string];
+              return { ...s, characterStates: nextStates };
+            }),
+            cameraShots: (project.cameraShots || []).map((sh) => ({
+              ...sh,
+              ...(sh.targetCharId === args.characterId ? { targetCharId: undefined } : {}),
+              ...(sh.secondaryCharId === args.characterId ? { secondaryCharId: undefined } : {}),
+            })),
+            subtitles: project.subtitles.map((sub) => (sub.speakerId === args.characterId ? { ...sub, speakerId: undefined } : sub)),
+            updatedAt: Date.now(),
+          },
+        };
+      }
+
+      case 'delete_camera_shot': {
+        if (!isString(args.shotId)) throw new Error('Le champ "shotId" est obligatoire.');
+        const shots = project.cameraShots || [];
+        const target = shots.find((s) => s.id === args.shotId);
+        if (!target) throw new Error('Plan caméra introuvable.');
+        const { scene, duration: scDur } = getSceneAndDuration(project, target.sceneId);
+        const remaining = shots.filter((s) => s.id !== args.shotId);
+        const packed = packClipsSequential(remaining.filter((s) => s.sceneId === scene.id), scDur, 0.6, true);
+        return {
+          ok: true,
+          message: 'Plan caméra supprimé et séquence recollée.',
+          nextProject: { ...project, cameraShots: [...remaining.filter((s) => s.sceneId !== scene.id), ...packed], updatedAt: Date.now() },
+        };
+      }
+
+      case 'delete_action_clip': {
+        if (!isString(args.characterId) || !isString(args.actionId)) throw new Error('"characterId" et "actionId" sont requis.');
+        const ch = project.characters.find((c) => c.id === args.characterId);
+        if (!ch) throw new Error('Personnage introuvable.');
+        const target = ch.actionClips.find((a) => a.id === args.actionId);
+        if (!target) throw new Error('Action introuvable.');
+        const { scene, duration: scDur } = getSceneAndDuration(project, target.sceneId);
+        const remaining = ch.actionClips.filter((a) => a.id !== args.actionId);
+        const packed = packClipsSequential(remaining.filter((a) => a.sceneId === scene.id), scDur, 0.4, true);
+        return {
+          ok: true,
+          message: 'Action supprimée et séquence recollée.',
+          nextProject: {
+            ...project,
+            characters: project.characters.map((c) => c.id === ch.id ? { ...c, actionClips: [...remaining.filter((a) => a.sceneId !== scene.id), ...packed] } : c),
+            updatedAt: Date.now(),
+          },
+        };
+      }
+
+      case 'delete_subtitle': {
+        if (!isString(args.subtitleId)) throw new Error('Le champ "subtitleId" est obligatoire.');
+        if (!project.subtitles.some((s) => s.id === args.subtitleId)) throw new Error('Sous-titre introuvable.');
+        return {
+          ok: true,
+          message: 'Sous-titre supprimé.',
+          nextProject: { ...project, subtitles: project.subtitles.filter((s) => s.id !== args.subtitleId), updatedAt: Date.now() },
+        };
+      }
+
+      case 'delete_vfx_clip': {
+        if (!isString(args.vfxId)) throw new Error('Le champ "vfxId" est obligatoire.');
+        const list = project.vfxClips || [];
+        if (!list.some((v) => v.id === args.vfxId)) throw new Error('Effet VFX introuvable.');
+        return {
+          ok: true,
+          message: 'Effet VFX supprimé.',
+          nextProject: { ...project, vfxClips: list.filter((v) => v.id !== args.vfxId), updatedAt: Date.now() },
+        };
+      }
+
+      case 'add_scene_object': {
+        if (!isString(args.type) || !OBJECT_TYPES_LIST.includes(args.type as SceneObjectType)) {
+          throw new Error('Type d’objet 3D invalide.');
+        }
+        const { scene } = getSceneAndDuration(project, args.sceneId);
+        const obj: SceneObject = {
+          id: makeId('obj'),
+          sceneId: scene.id,
+          type: args.type as SceneObjectType,
+          name: isString(args.name) && args.name.trim() ? args.name.trim().slice(0, 40) : args.type,
+          x: isFiniteNum(args.x) ? Math.max(-30, Math.min(30, args.x)) : 0,
+          y: isFiniteNum(args.y) ? Math.max(-5, Math.min(15, args.y)) : 0,
+          z: isFiniteNum(args.z) ? Math.max(-30, Math.min(30, args.z)) : -2,
+          rotationY: isFiniteNum(args.rotationY) ? args.rotationY : 0,
+          scale: isFiniteNum(args.scale) ? Math.max(0.2, Math.min(4, args.scale)) : 1,
+          color: isString(args.color) && /^#[0-9A-Fa-f]{6}$/.test(args.color) ? args.color : '#ef4444',
+        };
+        return {
+          ok: true,
+          message: `Objet « ${obj.name} » ajouté dans ${scene.name}.`,
+          data: { objectId: obj.id },
+          nextProject: { ...project, sceneObjects: [...(project.sceneObjects || []), obj], updatedAt: Date.now() },
+        };
+      }
+
+      case 'delete_scene_object': {
+        if (!isString(args.objectId)) throw new Error('Le champ "objectId" est obligatoire.');
+        const list = project.sceneObjects || [];
+        if (!list.some((o) => o.id === args.objectId)) throw new Error('Objet 3D introuvable.');
+        return {
+          ok: true,
+          message: 'Objet 3D supprimé.',
+          nextProject: { ...project, sceneObjects: list.filter((o) => o.id !== args.objectId), updatedAt: Date.now() },
         };
       }
 

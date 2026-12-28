@@ -90,7 +90,7 @@ define(['./workbox-afac4cd2'], (function (workbox) { 'use strict';
     "revision": "df20ff21907144f7e59f7bafb29b3b8a"
   }, {
     "url": "index.html",
-    "revision": "0414d31fe0c00d7d7a87ab1d838fcf51"
+    "revision": "222b530bc566b961edb383169465923d"
   }, {
     "url": "icon.svg",
     "revision": "bd7514309adac119fb1dc2d993fe6334"
@@ -98,10 +98,13 @@ define(['./workbox-afac4cd2'], (function (workbox) { 'use strict';
     "url": "apple-touch-icon.png",
     "revision": "b376677b564e3caf9e658099ec69cbd7"
   }, {
-    "url": "assets/index-DklElYzH.css",
+    "url": "assets/index-Ngr4WLV5.css",
     "revision": null
   }, {
-    "url": "assets/index-DguSWvlP.js",
+    "url": "assets/index-9xdKkZf5.js",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/num_ris__20261228-1431_88a83485.jpg",
     "revision": null
   }, {
     "url": "assets/aistudio/Screenshot_20261225_001507_TikTok_Lite_7ce2d9f3.jpg",

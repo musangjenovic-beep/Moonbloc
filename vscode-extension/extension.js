@@ -10,6 +10,8 @@ const vscode = require('vscode');
 let activePanel;
 /** @type {vscode.FileSystemWatcher | undefined} */
 let activeWatcher;
+/** @type {vscode.FileSystemWatcher | undefined} */
+let activeCaptureWatcher;
 /** @type {string | undefined} */
 let activeProjectPath;
 /** @type {http.Server | undefined} */
@@ -599,6 +601,25 @@ function buildHtml({ webview, localStudioUrl, studioUrl, projectFileName }) {
     }
     requestAnimationFrame(tick);
 
+    let autoCaptureTimer = null;
+    function scheduleAutoCapture(delayMs = 950, time = undefined) {
+      if (autoCaptureTimer) clearTimeout(autoCaptureTimer);
+      autoCaptureTimer = setTimeout(() => {
+        autoCaptureTimer = null;
+        if (frame && frame.contentWindow) {
+          const payload = { type: 'moonbloc:requestCapture', auto: true };
+          if (typeof time === 'number' && Number.isFinite(time)) payload.time = time;
+          frame.contentWindow.postMessage(payload, '*');
+        } else if (canvas) {
+          if (typeof time === 'number' && Number.isFinite(time)) {
+            currentTime = Math.max(0, time);
+            updateUi();
+          }
+          vscode.postMessage({ type: 'savePreviewPng', dataUrl: canvas.toDataURL('image/png'), auto: true });
+        }
+      }, delayMs);
+    }
+
     window.addEventListener('message', (event) => {
       const msg = event.data;
       if (!msg || typeof msg !== 'object') return;
@@ -610,10 +631,15 @@ function buildHtml({ webview, localStudioUrl, studioUrl, projectFileName }) {
           frame.contentWindow.postMessage({ type: 'moonbloc:loadProject', project: msg.project, fileName: msg.fileName }, '*');
         }
         updateUi();
+        scheduleAutoCapture(1000);
+      } else if (msg.type === 'moonbloc:triggerCapture') {
+        scheduleAutoCapture(150, typeof msg.time === 'number' ? msg.time : undefined);
       } else if (msg.type === 'moonbloc:previewSaved') {
-        statusText.textContent = 'Capture enregistrée : ' + msg.fileName + ' (prête pour l’IA MCP)';
+        statusText.textContent = msg.auto
+          ? 'Capture auto prête pour l’IA (' + msg.fileName + ')'
+          : 'Capture enregistrée : ' + msg.fileName + ' (prête pour l’IA MCP)';
       } else if (msg.type === 'moonbloc:capturedPng' && msg.dataUrl) {
-        vscode.postMessage({ type: 'savePreviewPng', dataUrl: msg.dataUrl });
+        vscode.postMessage({ type: 'savePreviewPng', dataUrl: msg.dataUrl, auto: Boolean(msg.auto) });
       }
     });
 
@@ -672,6 +698,7 @@ function buildHtml({ webview, localStudioUrl, studioUrl, projectFileName }) {
             { type: 'moonbloc:loadProject', project: currentProject, fileName: fileLabel.textContent || '' },
             '*'
           );
+          scheduleAutoCapture(1300);
         }
       });
     }
@@ -695,12 +722,35 @@ function pushProjectToPanel(filePath) {
 
 function watchProjectFile(filePath) {
   activeWatcher?.dispose();
+  activeCaptureWatcher?.dispose();
   const dir = path.dirname(filePath);
   const base = path.basename(filePath);
   activeWatcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(dir, base));
   const reload = () => pushProjectToPanel(filePath);
   activeWatcher.onDidChange(reload);
   activeWatcher.onDidCreate(reload);
+
+  activeCaptureWatcher = vscode.workspace.createFileSystemWatcher(
+    new vscode.RelativePattern(dir, '.moonbloc-capture-request.json')
+  );
+  const handleCaptureRequest = (uri) => {
+    if (!activePanel) return;
+    let time;
+    try {
+      const raw = JSON.parse(fs.readFileSync(uri.fsPath, 'utf8'));
+      if (raw && typeof raw.time === 'number' && Number.isFinite(raw.time)) {
+        time = Math.max(0, raw.time);
+      }
+    } catch {
+      // Ignore malformed trigger payload
+    }
+    activePanel.webview.postMessage({
+      type: 'moonbloc:triggerCapture',
+      ...(typeof time === 'number' ? { time } : {}),
+    });
+  };
+  activeCaptureWatcher.onDidChange(handleCaptureRequest);
+  activeCaptureWatcher.onDidCreate(handleCaptureRequest);
 }
 
 /**
@@ -761,10 +811,13 @@ function activate(context) {
           activePanel?.webview.postMessage({
             type: 'moonbloc:previewSaved',
             fileName: path.basename(outPath),
+            auto: Boolean(msg.auto),
           });
-          vscode.window.showInformationMessage(
-            `Capture enregistrée (${path.basename(outPath)}). L’IA MCP peut maintenant la voir via get_preview_image.`
-          );
+          if (!msg.auto) {
+            vscode.window.showInformationMessage(
+              `Capture enregistrée (${path.basename(outPath)}). L’IA MCP peut maintenant la voir via get_preview_image.`
+            );
+          }
         } else if (msg.type === 'downloadJson') {
           if (!activeProjectPath || !fs.existsSync(activeProjectPath)) return;
           const dest = await vscode.window.showSaveDialog({
@@ -792,6 +845,8 @@ function activate(context) {
       activePanel = undefined;
       activeWatcher?.dispose();
       activeWatcher = undefined;
+      activeCaptureWatcher?.dispose();
+      activeCaptureWatcher = undefined;
       stopStaticServer();
     });
 
@@ -903,6 +958,7 @@ function activate(context) {
 
 function deactivate() {
   activeWatcher?.dispose();
+  activeCaptureWatcher?.dispose();
   activePanel?.dispose();
   stopStaticServer();
 }

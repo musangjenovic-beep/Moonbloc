@@ -1,0 +1,5 @@
+.vscode/**
+scripts/**
+tests/**
+*.vsix
+media/studio/assets/aistudio/**
