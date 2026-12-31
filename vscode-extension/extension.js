@@ -12,6 +12,10 @@ let activePanel;
 let activeWatcher;
 /** @type {vscode.FileSystemWatcher | undefined} */
 let activeCaptureWatcher;
+/** @type {vscode.FileSystemWatcher | undefined} */
+let activeActivityWatcher;
+/** @type {vscode.FileSystemWatcher | undefined} */
+let activeCommandWatcher;
 /** @type {string | undefined} */
 let activeProjectPath;
 /** @type {http.Server | undefined} */
@@ -325,11 +329,14 @@ function savePreviewPngDataUrl(dataUrl) {
 
 function buildHtml({ webview, localStudioUrl, studioUrl, projectFileName }) {
   const nonce = safeNonce();
-  const iframeSrc = isSafeHttpUrl(studioUrl)
+  const baseIframeSrc = isSafeHttpUrl(studioUrl)
     ? studioUrl.trim()
     : isSafeHttpUrl(localStudioUrl)
       ? localStudioUrl.trim()
       : '';
+  const iframeSrc = baseIframeSrc
+    ? `${baseIframeSrc}${baseIframeSrc.includes('?') ? '&' : '?'}viewer=1`
+    : '';
 
   const cspFrameSrc = iframeSrc ? new URL(iframeSrc).origin : "'none'";
   const cspConnectSrc = iframeSrc
@@ -402,7 +409,10 @@ function buildHtml({ webview, localStudioUrl, studioUrl, projectFileName }) {
   </style>
 </head>
 <body>
-  <header>
+  ${
+    iframeSrc
+      ? ''
+      : `<header>
     <div class="brand">
       <span class="dot"></span>
       <span>Moonbloc Aperçu</span>
@@ -413,7 +423,8 @@ function buildHtml({ webview, localStudioUrl, studioUrl, projectFileName }) {
       <button id="btnDownloadJson">Télécharger JSON</button>
       <button id="btnOpenBrowser">Ouvrir dans le navigateur</button>
     </div>
-  </header>
+  </header>`
+  }
 
   <main>
     ${
@@ -433,7 +444,10 @@ function buildHtml({ webview, localStudioUrl, studioUrl, projectFileName }) {
     }
   </main>
 
-  <footer>
+  ${
+    iframeSrc
+      ? ''
+      : `<footer>
     <div class="ai-row">
       <input id="aiPrompt" type="text" placeholder="Écrivez ce que vous voulez modifier (ex: recule le plan 2, ajoute un dialogue drôle)…" />
       <button id="btnSendAi" class="primary">Envoyer à l’IA</button>
@@ -442,7 +456,8 @@ function buildHtml({ webview, localStudioUrl, studioUrl, projectFileName }) {
       <span id="statusText">En attente du fichier .moonbloc.json…</span>
       <span id="summaryText"></span>
     </div>
-  </footer>
+  </footer>`
+  }
 
   <script nonce="${nonce}">
     const vscode = acquireVsCodeApi();
@@ -625,21 +640,50 @@ function buildHtml({ webview, localStudioUrl, studioUrl, projectFileName }) {
       if (!msg || typeof msg !== 'object') return;
       if (msg.type === 'moonbloc:loadProject' && msg.project) {
         currentProject = msg.project;
-        if (msg.fileName) fileLabel.textContent = msg.fileName;
-        statusText.textContent = 'Synchronisé en direct · ' + new Date().toLocaleTimeString();
+        if (fileLabel && msg.fileName) fileLabel.textContent = msg.fileName;
+        if (statusText) statusText.textContent = 'Synchronisé en direct · ' + new Date().toLocaleTimeString();
         if (frame && frame.contentWindow) {
-          frame.contentWindow.postMessage({ type: 'moonbloc:loadProject', project: msg.project, fileName: msg.fileName }, '*');
+          frame.contentWindow.postMessage(
+            { type: 'moonbloc:loadProject', project: msg.project, fileName: msg.fileName, activity: msg.activity },
+            '*'
+          );
         }
         updateUi();
         scheduleAutoCapture(1000);
+      } else if (msg.type === 'moonbloc:activity' && msg.activity) {
+        if (frame && frame.contentWindow) {
+          frame.contentWindow.postMessage({ type: 'moonbloc:activity', activity: msg.activity }, '*');
+        }
+      } else if (msg.type === 'moonbloc:focusPart' || msg.type === 'moonbloc:setFollowAi' || msg.type === 'moonbloc:setViewerMode' || msg.type === 'moonbloc:requestMultiCapture' || msg.type === 'moonbloc:requestInspect') {
+        if (frame && frame.contentWindow) {
+          frame.contentWindow.postMessage(msg, '*');
+        }
       } else if (msg.type === 'moonbloc:triggerCapture') {
         scheduleAutoCapture(150, typeof msg.time === 'number' ? msg.time : undefined);
       } else if (msg.type === 'moonbloc:previewSaved') {
-        statusText.textContent = msg.auto
-          ? 'Capture auto prête pour l’IA (' + msg.fileName + ')'
-          : 'Capture enregistrée : ' + msg.fileName + ' (prête pour l’IA MCP)';
+        if (statusText) {
+          statusText.textContent = msg.auto
+            ? 'Capture auto prête pour l’IA (' + msg.fileName + ')'
+            : 'Capture enregistrée : ' + msg.fileName + ' (prête pour l’IA MCP)';
+        }
       } else if (msg.type === 'moonbloc:capturedPng' && msg.dataUrl) {
         vscode.postMessage({ type: 'savePreviewPng', dataUrl: msg.dataUrl, auto: Boolean(msg.auto) });
+      } else if (msg.type === 'moonbloc:capturedAngles' && Array.isArray(msg.captures)) {
+        vscode.postMessage({
+          type: 'saveCapturedAngles',
+          requestId: msg.requestId,
+          targetId: msg.targetId,
+          captures: msg.captures,
+        });
+      } else if (msg.type === 'moonbloc:inspectReport') {
+        vscode.postMessage({
+          type: 'saveInspectReport',
+          requestId: msg.requestId,
+          charId: msg.charId,
+          report: msg.report,
+        });
+      } else if (msg.type === 'moonbloc:viewerFeedback' && msg.note) {
+        vscode.postMessage({ type: 'saveViewerFeedback', note: msg.note });
       }
     });
 
@@ -656,24 +700,34 @@ function buildHtml({ webview, localStudioUrl, studioUrl, projectFileName }) {
       });
     }
 
-    document.getElementById('btnCapture').addEventListener('click', () => {
-      if (frame && frame.contentWindow) {
-        frame.contentWindow.postMessage({ type: 'moonbloc:requestCapture' }, '*');
-        statusText.textContent = 'Capture demandée au studio 3D…';
-      } else if (canvas) {
-        vscode.postMessage({ type: 'savePreviewPng', dataUrl: canvas.toDataURL('image/png') });
-      }
-    });
+    const btnCapture = document.getElementById('btnCapture');
+    if (btnCapture) {
+      btnCapture.addEventListener('click', () => {
+        if (frame && frame.contentWindow) {
+          frame.contentWindow.postMessage({ type: 'moonbloc:requestCapture' }, '*');
+          if (statusText) statusText.textContent = 'Capture demandée au studio 3D…';
+        } else if (canvas) {
+          vscode.postMessage({ type: 'savePreviewPng', dataUrl: canvas.toDataURL('image/png') });
+        }
+      });
+    }
 
-    document.getElementById('btnDownloadJson').addEventListener('click', () => {
-      vscode.postMessage({ type: 'downloadJson' });
-    });
+    const btnDownloadJson = document.getElementById('btnDownloadJson');
+    if (btnDownloadJson) {
+      btnDownloadJson.addEventListener('click', () => {
+        vscode.postMessage({ type: 'downloadJson' });
+      });
+    }
 
-    document.getElementById('btnOpenBrowser').addEventListener('click', () => {
-      vscode.postMessage({ type: 'openInBrowser' });
-    });
+    const btnOpenBrowser = document.getElementById('btnOpenBrowser');
+    if (btnOpenBrowser) {
+      btnOpenBrowser.addEventListener('click', () => {
+        vscode.postMessage({ type: 'openInBrowser' });
+      });
+    }
 
     function submitAiEdit() {
+      if (!aiInput) return;
       const text = (aiInput.value || '').trim();
       if (!text) return;
       const scene = getActiveScene(currentProject, currentTime);
@@ -686,16 +740,19 @@ function buildHtml({ webview, localStudioUrl, studioUrl, projectFileName }) {
       });
       aiInput.value = '';
     }
-    document.getElementById('btnSendAi').addEventListener('click', submitAiEdit);
-    aiInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') submitAiEdit();
-    });
+    const btnSendAi = document.getElementById('btnSendAi');
+    if (btnSendAi) btnSendAi.addEventListener('click', submitAiEdit);
+    if (aiInput) {
+      aiInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') submitAiEdit();
+      });
+    }
 
     if (frame) {
       frame.addEventListener('load', () => {
         if (currentProject && frame.contentWindow) {
           frame.contentWindow.postMessage(
-            { type: 'moonbloc:loadProject', project: currentProject, fileName: fileLabel.textContent || '' },
+            { type: 'moonbloc:loadProject', project: currentProject, fileName: fileLabel?.textContent || '' },
             '*'
           );
           scheduleAutoCapture(1300);
@@ -713,16 +770,28 @@ function pushProjectToPanel(filePath) {
   if (!activePanel || !filePath) return;
   const project = readProjectSafe(filePath);
   if (!project) return;
+  let activity;
+  try {
+    const actPath = path.join(path.dirname(filePath), '.moonbloc-activity.json');
+    if (fs.existsSync(actPath)) {
+      activity = JSON.parse(fs.readFileSync(actPath, 'utf8'));
+    }
+  } catch {
+    // ignore activity read error
+  }
   activePanel.webview.postMessage({
     type: 'moonbloc:loadProject',
     project,
     fileName: path.basename(filePath),
+    ...(activity ? { activity } : {}),
   });
 }
 
 function watchProjectFile(filePath) {
   activeWatcher?.dispose();
   activeCaptureWatcher?.dispose();
+  activeActivityWatcher?.dispose();
+  activeCommandWatcher?.dispose();
   const dir = path.dirname(filePath);
   const base = path.basename(filePath);
   activeWatcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(dir, base));
@@ -751,6 +820,39 @@ function watchProjectFile(filePath) {
   };
   activeCaptureWatcher.onDidChange(handleCaptureRequest);
   activeCaptureWatcher.onDidCreate(handleCaptureRequest);
+
+  activeActivityWatcher = vscode.workspace.createFileSystemWatcher(
+    new vscode.RelativePattern(dir, '.moonbloc-activity.json')
+  );
+  const handleActivity = (uri) => {
+    if (!activePanel) return;
+    try {
+      const activity = JSON.parse(fs.readFileSync(uri.fsPath, 'utf8'));
+      if (activity && typeof activity.label === 'string') {
+        activePanel.webview.postMessage({ type: 'moonbloc:activity', activity });
+      }
+    } catch {
+      // ignore malformed activity payload
+    }
+  };
+  activeActivityWatcher.onDidChange(handleActivity);
+  activeActivityWatcher.onDidCreate(handleActivity);
+
+  activeCommandWatcher = vscode.workspace.createFileSystemWatcher(
+    new vscode.RelativePattern(dir, '.moonbloc-command-request.json')
+  );
+  const handleCommand = (uri) => {
+    if (!activePanel) return;
+    try {
+      const cmd = JSON.parse(fs.readFileSync(uri.fsPath, 'utf8'));
+      if (!cmd || typeof cmd.type !== 'string') return;
+      activePanel.webview.postMessage(cmd);
+    } catch {
+      // ignore malformed command
+    }
+  };
+  activeCommandWatcher.onDidChange(handleCommand);
+  activeCommandWatcher.onDidCreate(handleCommand);
 }
 
 /**
@@ -830,6 +932,73 @@ function activate(context) {
           }
         } else if (msg.type === 'openInBrowser') {
           await vscode.commands.executeCommand('moonbloc.exportVideoInBrowser');
+        } else if (msg.type === 'saveCapturedAngles' && Array.isArray(msg.captures)) {
+          const workspaceRoot = getWorkspaceRoot();
+          if (workspaceRoot) {
+            const anglesDir = resolveInsideWorkspace(workspaceRoot, '.moonbloc-angles');
+            fs.mkdirSync(anglesDir, { recursive: true });
+            const saved = [];
+            for (const item of msg.captures) {
+              if (!item || typeof item.angle !== 'string' || typeof item.dataUrl !== 'string') continue;
+              if (!item.dataUrl.startsWith('data:image/png;base64,')) continue;
+              const safeAngle = item.angle.replace(/[^a-z0-9_-]/gi, '_');
+              const outFile = path.join(anglesDir, `${safeAngle}.png`);
+              fs.writeFileSync(outFile, Buffer.from(item.dataUrl.slice('data:image/png;base64,'.length), 'base64'));
+              saved.push({ angle: safeAngle, file: path.relative(workspaceRoot, outFile) });
+            }
+            const metaPath = resolveInsideWorkspace(workspaceRoot, '.moonbloc-angles-meta.json');
+            fs.writeFileSync(
+              metaPath,
+              JSON.stringify({ requestId: msg.requestId || null, targetId: msg.targetId || null, saved, timestamp: Date.now() }, null, 2),
+              'utf8'
+            );
+          }
+        } else if (msg.type === 'saveInspectReport') {
+          const workspaceRoot = getWorkspaceRoot();
+          if (workspaceRoot) {
+            const reportPath = resolveInsideWorkspace(workspaceRoot, '.moonbloc-inspect-report.json');
+            fs.writeFileSync(
+              reportPath,
+              JSON.stringify({ requestId: msg.requestId || null, charId: msg.charId || '', report: msg.report || null, timestamp: Date.now() }, null, 2),
+              'utf8'
+            );
+          }
+        } else if (msg.type === 'saveViewerFeedback' && msg.note && typeof msg.note.text === 'string') {
+          const workspaceRoot = getWorkspaceRoot();
+          if (workspaceRoot) {
+            let shotFile = '';
+            if (typeof msg.note.screenshotDataUrl === 'string' && msg.note.screenshotDataUrl.startsWith('data:image/png;base64,')) {
+              const outPath = savePreviewPngDataUrl(msg.note.screenshotDataUrl);
+              shotFile = path.relative(workspaceRoot, outPath);
+            }
+            const fbPath = resolveInsideWorkspace(workspaceRoot, '.moonbloc-feedback.json');
+            let list = [];
+            if (fs.existsSync(fbPath)) {
+              try {
+                const parsed = JSON.parse(fs.readFileSync(fbPath, 'utf8'));
+                if (Array.isArray(parsed)) list = parsed;
+              } catch {
+                list = [];
+              }
+            }
+            const entry = {
+              id: msg.note.id || `fb_${Date.now()}`,
+              text: msg.note.text,
+              targetPart: msg.note.targetPart || null,
+              targetId: msg.note.targetId || null,
+              time: typeof msg.note.time === 'number' ? msg.note.time : null,
+              screenshotFile: shotFile || null,
+              createdAt: msg.note.createdAt || Date.now(),
+              status: 'pending',
+            };
+            list.push(entry);
+            fs.writeFileSync(fbPath, `${JSON.stringify(list.slice(-30), null, 2)}\n`, 'utf8');
+            vscode.window.showInformationMessage(`Demande enregistrée pour l’IA MCP : « ${entry.text} »`);
+            await sendPromptToAiChat(entry.text, {
+              sceneName: entry.targetPart ? `zone: ${entry.targetPart}` : '',
+              shotLabel: entry.time !== null ? `${entry.time}s` : '',
+            });
+          }
         } else if (msg.type === 'sendEditToAi') {
           await sendPromptToAiChat(msg.prompt, {
             sceneName: typeof msg.sceneName === 'string' ? msg.sceneName : '',
@@ -847,6 +1016,10 @@ function activate(context) {
       activeWatcher = undefined;
       activeCaptureWatcher?.dispose();
       activeCaptureWatcher = undefined;
+      activeActivityWatcher?.dispose();
+      activeActivityWatcher = undefined;
+      activeCommandWatcher?.dispose();
+      activeCommandWatcher = undefined;
       stopStaticServer();
     });
 
@@ -959,6 +1132,8 @@ function activate(context) {
 function deactivate() {
   activeWatcher?.dispose();
   activeCaptureWatcher?.dispose();
+  activeActivityWatcher?.dispose();
+  activeCommandWatcher?.dispose();
   activePanel?.dispose();
   stopStaticServer();
 }

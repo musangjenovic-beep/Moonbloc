@@ -94,7 +94,14 @@ import {
   packClipsSequential,
   resolveEffectiveVisualSettings,
 } from './lib/projectHelpers';
-import { attachVsCodePreviewBridge } from './lib/vscodeBridge';
+import {
+  attachVsCodePreviewBridge,
+  isVsCodeViewerMode,
+  sendCapturedPngToVsCode,
+  sendFeedbackToVsCode,
+} from './lib/vscodeBridge';
+import { ViewerShell } from './components/ViewerShell';
+import type { AiActivityEvent, CameraFocusPart, ViewerFeedbackNote } from './types/studio';
 import {
   LOCAL_OWNER_ID,
   deleteProject,
@@ -599,6 +606,10 @@ export default function App() {
   const [currentTime, setCurrentTime] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [loop, setLoop] = useState(true);
+  const [viewerMode, setViewerMode] = useState<boolean>(() => isVsCodeViewerMode());
+  const [aiFollowEnabled, setAiFollowEnabled] = useState<boolean>(true);
+  const [lastActivity, setLastActivity] = useState<AiActivityEvent | null>(null);
+  const [viewerNotes, setViewerNotes] = useState<ViewerFeedbackNote[]>([]);
   const [timelineOpen, setTimelineOpen] = useState(true);
   const [dragMode, setDragMode] = useState(false);
   const [modelingView, setModelingView] = useState<ModelingView>('perspective');
@@ -1208,7 +1219,7 @@ export default function App() {
 
   useEffect(() => {
     return attachVsCodePreviewBridge({
-      onLoadProject: (incoming) => {
+      onLoadProject: (incoming, activity) => {
         const hydrated = hydrateProject(incoming);
         setProject(hydrated);
         setSelectedId((prev) =>
@@ -1222,6 +1233,34 @@ export default function App() {
             : hydrated.scenes[0]?.id ?? null
         );
         setScreen('studio');
+        if (activity) {
+          setLastActivity(activity);
+          window.requestAnimationFrame(() => {
+            window.requestAnimationFrame(() => {
+              engineRef.current?.focusOnActivity(activity);
+            });
+          });
+        }
+      },
+      onActivity: (activity) => {
+        setLastActivity(activity);
+        engineRef.current?.focusOnActivity(activity);
+      },
+      onFocusPart: (charId, part, angle) => {
+        engineRef.current?.focusCharacterPart(charId, part, angle ?? 'three_quarter', false);
+      },
+      onSetFollowAi: (enabled) => {
+        setAiFollowEnabled(enabled);
+        engineRef.current?.setAiFollowEnabled(enabled);
+      },
+      onSetViewerMode: (enabled) => {
+        setViewerMode(enabled);
+      },
+      onInspectCharacter: (charId) => {
+        return engineRef.current?.inspectCharacterRig(charId) ?? null;
+      },
+      onCaptureAngles: (targetId, angles) => {
+        return engineRef.current?.captureMultiAngleSnapshots(targetId, angles) ?? [];
       },
       onCapturePng: () => engineRef.current?.capturePng(),
       onSeek: (time) => {
@@ -3160,6 +3199,84 @@ export default function App() {
       <div className="flex min-h-screen items-center justify-center bg-[#0B0D11] text-sm text-white/60">
         Vérification de la session…
       </div>
+    );
+  }
+
+  if (viewerMode) {
+    const handleToggleFollow = () => {
+      setAiFollowEnabled((prev) => {
+        const next = !prev;
+        engineRef.current?.setAiFollowEnabled(next);
+        return next;
+      });
+    };
+    const handleFocusAngle = (
+      angle: 'front' | 'three_quarter' | 'side_left' | 'side_right' | 'back',
+      part: CameraFocusPart
+    ) => {
+      const charId = selectedId ?? project.characters[0]?.id;
+      if (charId) {
+        engineRef.current?.focusCharacterPart(charId, part, angle, false);
+      }
+    };
+    const handleCaptureForAi = () => {
+      const png = engineRef.current?.capturePng();
+      if (png) {
+        sendCapturedPngToVsCode(png, false, lastActivity?.label ?? 'capture-manuelle');
+      }
+    };
+    const handleSubmitFeedback = (
+      text: string,
+      includeScreenshot: boolean,
+      part?: CameraFocusPart
+    ) => {
+      const shot = includeScreenshot ? engineRef.current?.capturePng() : undefined;
+      const note: ViewerFeedbackNote = {
+        id: `fb_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        text,
+        targetPart: part,
+        targetId: selectedId ?? project.characters[0]?.id,
+        time: Number(currentTime.toFixed(2)),
+        screenshotDataUrl: shot,
+        createdAt: Date.now(),
+        status: 'pending',
+      };
+      setViewerNotes((prev) => [...prev.slice(-19), note]);
+      sendFeedbackToVsCode(note);
+    };
+
+    return (
+      <ViewerShell
+        project={project}
+        currentTime={currentTime}
+        isPlaying={playing}
+        aiFollowEnabled={aiFollowEnabled}
+        lastActivity={lastActivity}
+        onTogglePlay={() => engineRef.current?.setPlaying(!playing)}
+        onSeek={(time) => engineRef.current?.seek(time)}
+        onToggleAiFollow={handleToggleFollow}
+        onFocusAngle={handleFocusAngle}
+        onCaptureForAi={handleCaptureForAi}
+        onSubmitFeedback={handleSubmitFeedback}
+        onOpenFullStudio={() => setViewerMode(false)}
+        recentNotes={viewerNotes}
+      >
+        <StudioViewport
+          ownerId={activeOwnerId ?? LOCAL_OWNER_ID}
+          project={project}
+          currentTime={currentTime}
+          selectedId={null}
+          selectedObjectId={null}
+          dragMode={false}
+          modelingMode={false}
+          renderMode={true}
+          bubble={bubble}
+          transitionOverlay={transitionOverlay}
+          voiceRecording={voiceRecording}
+          onEngineReady={handleEngineReady}
+          callbacks={engineCallbacks}
+        />
+      </ViewerShell>
     );
   }
 

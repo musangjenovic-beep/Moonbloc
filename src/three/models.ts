@@ -10,6 +10,7 @@ import type {
   PropType,
   ScenePresetId,
 } from '../types/studio';
+import { createMoonmotorCharacterRig, type MoonmotorRigHandle } from './moonmotorAdapter';
 import {
   createAwningTexture,
   createBarkBumpTexture,
@@ -77,6 +78,7 @@ export interface CharacterRig {
   bounceVelocity: number;
   bounceHeight: number;
   waveBoost: number;
+  moonmotor?: MoonmotorRigHandle;
 }
 
 export interface MinibusRig {
@@ -1903,6 +1905,9 @@ function buildArticulatedHand(
 }
 
 export function createCharacterRig(config: CharacterConfig, maxAnisotropy: number, index: number): CharacterRig {
+  if (config.engineMode !== 'classic') {
+    return createMoonmotorCharacterRig(config, index);
+  }
   const morph = deriveCharacterMorph(config);
   const root = new THREE.Group();
   root.position.set(config.x, 0, config.z);
@@ -2962,6 +2967,10 @@ export function createCharacterRig(config: CharacterConfig, maxAnisotropy: numbe
 }
 
 export function disposeCharacterRig(rig: CharacterRig) {
+  if (rig.moonmotor) {
+    rig.moonmotor.dispose();
+    return;
+  }
   const texSet = new Set<THREE.Texture>();
   Object.values(rig.faceTextures).forEach((pair) => {
     if (!pair) return;

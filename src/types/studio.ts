@@ -178,6 +178,130 @@ export interface CharacterMorphConfig {
   neckLength?: number; // 0.8 .. 1.25
 }
 
+export type CharacterEngineMode = 'moonmotor' | 'classic';
+
+export type SculptBrushKind =
+  | 'draw'
+  | 'clay'
+  | 'carve'
+  | 'crease'
+  | 'inflate'
+  | 'smooth'
+  | 'pinch'
+  | 'flatten'
+  | 'scrape'
+  | 'fill'
+  | 'grab'
+  | 'snake'
+  | 'twist'
+  | 'mask';
+
+export interface CharacterSculptStroke {
+  id: string;
+  part?: CameraFocusPart | string;
+  brush: SculptBrushKind;
+  pos: [number, number, number];
+  normal?: [number, number, number];
+  delta?: [number, number, number];
+  radius: number;
+  strength: number;
+  falloff?: 'smooth' | 'sharp' | 'flat';
+  symmetryX?: boolean;
+  invert?: boolean;
+  normalized?: boolean;
+  label?: string;
+}
+
+export interface SceneSculptPrimitive {
+  id: string;
+  label?: string;
+  shape:
+    | 'sphere'
+    | 'ellipsoid'
+    | 'box'
+    | 'roundBox'
+    | 'capsule'
+    | 'taperedCapsule'
+    | 'cylinder'
+    | 'cone'
+    | 'torus';
+  op: 'union' | 'subtract' | 'intersect';
+  blend: number;
+  pos: [number, number, number];
+  rot?: [number, number, number];
+  size: [number, number, number];
+  from?: [number, number, number];
+  to?: [number, number, number];
+  r1?: number;
+  r2?: number;
+  param?: number;
+  mirrorX?: boolean;
+}
+
+export interface SceneSculptRecipe {
+  title: string;
+  description?: string;
+  resolution?: 'fast' | 'balanced' | 'high' | 'ultra';
+  materialPreset?:
+    | 'chavant'
+    | 'greyClay'
+    | 'skin'
+    | 'plaster'
+    | 'bronze'
+    | 'marble'
+    | 'obsidian'
+    | 'normals';
+  smoothIterations?: number;
+  targetHeight?: number;
+  primitives: SceneSculptPrimitive[];
+  detail?: {
+    noiseAmplitude?: number;
+    noiseFrequency?: number;
+    twistY?: number;
+    taperY?: number;
+  };
+  extraStrokes?: CharacterSculptStroke[];
+}
+
+export type CameraFocusPart =
+  | 'full'
+  | 'head'
+  | 'face'
+  | 'eyes'
+  | 'nose'
+  | 'mouth'
+  | 'ears'
+  | 'hair'
+  | 'torso'
+  | 'hands'
+  | 'legs'
+  | 'feet'
+  | 'prop';
+
+export interface AiActivityEvent {
+  id: string;
+  action: string;
+  label: string;
+  targetType: 'character' | 'object' | 'scene' | 'camera' | 'sculpt' | 'subtitle' | 'vfx' | 'audio' | 'viewer';
+  targetId?: string;
+  focusPart?: CameraFocusPart;
+  position?: [number, number, number];
+  timestamp: number;
+}
+
+export interface ViewerFeedbackNote {
+  id: string;
+  text: string;
+  targetPart?: CameraFocusPart;
+  targetId?: string;
+  angle?: string;
+  time?: number;
+  screenshotDataUrl?: string;
+  createdAt: number;
+  status: 'pending' | 'resolved';
+}
+
+
 export type ScenePresetId =
   | 'avenue'
   | 'marche'
@@ -282,6 +406,7 @@ export interface SceneObject {
   color: string;
   customAssetId?: string;
   customParts?: CustomAssetPart[];
+  sculptRecipe?: SceneSculptRecipe;
 }
 
 export type SfxId =
@@ -447,6 +572,9 @@ export interface CharacterConfig {
   animation: AnimationType;
   expression: ExpressionType;
   morph?: CharacterMorphConfig;
+  engineMode?: CharacterEngineMode;
+  facialTargets?: Record<string, number>;
+  sculptEdits?: CharacterSculptStroke[];
   voiceProfile?: CharacterVoiceProfile;
   actionClips: CharacterActionClip[];
 }

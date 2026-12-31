@@ -2,13 +2,17 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type {
+  AiActivityEvent,
   AnimationType,
   BubbleScreenProjection,
+  CameraFocusPart,
   CameraKeyframe,
   CameraSnapshot,
   CharacterConfig,
+  CharacterSculptStroke,
   ExpressionType,
   LightingMood,
+  MouthViseme,
   SceneCharacterState,
   SceneItem,
   SceneObject,
@@ -221,6 +225,7 @@ export class StudioEngine {
   private camGoalPos: THREE.Vector3 | null = null;
   private camGoalTarget: THREE.Vector3 | null = null;
   private camGoalFov: number | null = null;
+  private aiFollowEnabled = true;
   private cameraSceneId: string | null = null;
   private cameraConfigSignature = '';
   private playbackRange: { start: number; end: number } | null = null;
@@ -578,7 +583,9 @@ export class StudioEngine {
           existing.config.customShirtDataUrl !== cfg.customShirtDataUrl ||
           existing.config.pantsColor !== cfg.pantsColor ||
           existing.config.shoeColor !== cfg.shoeColor ||
-          JSON.stringify(existing.config.morph ?? null) !== JSON.stringify(cfg.morph ?? null);
+          (existing.config.engineMode ?? 'moonmotor') !== (cfg.engineMode ?? 'moonmotor') ||
+          JSON.stringify(existing.config.morph ?? null) !== JSON.stringify(cfg.morph ?? null) ||
+          JSON.stringify(existing.config.sculptEdits ?? null) !== JSON.stringify(cfg.sculptEdits ?? null);
 
         if (needsRebuild) {
           this.scene.remove(existing.root);
@@ -761,7 +768,9 @@ export class StudioEngine {
         const needsRebuild =
           existing.data.type !== obj.type ||
           existing.data.customAssetId !== obj.customAssetId ||
-          (obj.type === 'custom_asset' && existing.data.customParts !== obj.customParts);
+          (obj.type === 'custom_asset' && existing.data.customParts !== obj.customParts) ||
+          JSON.stringify(existing.data.sculptRecipe ?? null) !== JSON.stringify(obj.sculptRecipe ?? null) ||
+          (Boolean(obj.sculptRecipe) && existing.data.color !== obj.color);
         if (needsRebuild) {
           this.sceneObjectsGroup.remove(existing.root);
           existing.dispose();
@@ -1061,6 +1070,236 @@ export class StudioEngine {
     this.updateSelectionRingVisibility();
     this.renderer.render(this.scene, this.camera);
     return dataUrl;
+  }
+
+  public setAiFollowEnabled(enabled: boolean) {
+    this.aiFollowEnabled = Boolean(enabled);
+  }
+
+  public getAiFollowEnabled(): boolean {
+    return this.aiFollowEnabled;
+  }
+
+  public getCharacterPartWorldPosition(charId: string, part: CameraFocusPart = 'full'): THREE.Vector3 | null {
+    const rig = this.characters.get(charId);
+    if (!rig || !rig.root.visible) return null;
+    if (rig.moonmotor) {
+      return rig.moonmotor.getPartWorldPosition(part);
+    }
+    rig.root.updateMatrixWorld(true);
+    const p = new THREE.Vector3();
+    rig.root.getWorldPosition(p);
+    const s = rig.root.scale.y || 1;
+    switch (part) {
+      case 'head':
+      case 'face':
+      case 'eyes':
+      case 'nose':
+      case 'mouth':
+      case 'ears':
+      case 'hair':
+        p.y += (part === 'hair' ? 2.52 : part === 'mouth' ? 2.12 : 2.26) * s;
+        return p;
+      case 'torso':
+        p.y += 1.55 * s;
+        return p;
+      case 'hands':
+      case 'prop':
+        p.y += 1.3 * s;
+        return p;
+      case 'legs':
+        p.y += 0.68 * s;
+        return p;
+      case 'feet':
+        p.y += 0.16 * s;
+        return p;
+      case 'full':
+      default:
+        p.y += 1.35 * s;
+        return p;
+    }
+  }
+
+  public focusCharacterPart(
+    charId: string,
+    part: CameraFocusPart = 'face',
+    angle: 'front' | 'three_quarter' | 'side_left' | 'side_right' | 'back' = 'three_quarter',
+    immediate = false
+  ): boolean {
+    const rig = this.characters.get(charId);
+    if (!rig) return false;
+    const focus = this.getCharacterPartWorldPosition(charId, part);
+    if (!focus) return false;
+    const s = rig.root.scale.y || 1;
+    const dist =
+      part === 'nose' || part === 'mouth' || part === 'eyes' || part === 'ears'
+        ? 1.15 * s
+        : part === 'face' || part === 'head' || part === 'hair'
+        ? 1.85 * s
+        : part === 'hands' || part === 'prop' || part === 'feet'
+        ? 2.1 * s
+        : part === 'torso' || part === 'legs'
+        ? 2.9 * s
+        : 4.8 * s;
+
+    const baseYaw = rig.root.rotation.y;
+    const angleOffset =
+      angle === 'front'
+        ? 0
+        : angle === 'side_left'
+        ? -Math.PI * 0.48
+        : angle === 'side_right'
+        ? Math.PI * 0.48
+        : angle === 'back'
+        ? Math.PI
+        : 0.46; // three_quarter
+    const yaw = baseYaw + angleOffset;
+    const yLift =
+      part === 'feet' ? 0.32 * s : part === 'full' ? 0.45 * s : 0.12 * s;
+    const camPos = new THREE.Vector3(
+      focus.x + Math.sin(yaw) * dist,
+      Math.max(0.35, focus.y + yLift),
+      focus.z + Math.cos(yaw) * dist
+    );
+    const fov = part === 'nose' || part === 'mouth' || part === 'eyes' ? 32 : part === 'full' ? 42 : 36;
+    if (immediate) {
+      this.camGoalPos = null;
+      this.camGoalTarget = null;
+      this.camGoalFov = null;
+      this.camera.position.copy(camPos);
+      this.controls.target.copy(focus);
+      this.camera.fov = fov;
+      this.camera.updateProjectionMatrix();
+      this.controls.update();
+    } else {
+      this.camGoalPos = camPos;
+      this.camGoalTarget = focus;
+      this.camGoalFov = fov;
+    }
+    return true;
+  }
+
+  public focusOnActivity(event: AiActivityEvent): boolean {
+    if (!this.aiFollowEnabled) return false;
+    if (event.targetType === 'character' || event.targetType === 'sculpt') {
+      if (event.targetId && this.characters.has(event.targetId)) {
+        const part = event.focusPart ?? (event.targetType === 'sculpt' ? 'face' : 'full');
+        const angle =
+          part === 'ears'
+            ? 'side_right'
+            : part === 'nose' || part === 'face' || part === 'mouth' || part === 'eyes'
+            ? 'three_quarter'
+            : 'three_quarter';
+        return this.focusCharacterPart(event.targetId, part, angle, false);
+      }
+      if (event.targetId && this.sceneObjects.has(event.targetId)) {
+        const objRig = this.sceneObjects.get(event.targetId)!;
+        const p = objRig.root.position.clone();
+        p.y += 1.0 * (objRig.root.scale.y || 1);
+        this.camGoalTarget = p;
+        this.camGoalPos = new THREE.Vector3(p.x + 2.8, Math.max(0.9, p.y + 1.25), p.z + 3.2);
+        this.camGoalFov = 38;
+        return true;
+      }
+    }
+    if (event.targetType === 'object' && event.targetId && this.sceneObjects.has(event.targetId)) {
+      const objRig = this.sceneObjects.get(event.targetId)!;
+      const p = objRig.root.position.clone();
+      p.y += 1.0 * (objRig.root.scale.y || 1);
+      this.camGoalTarget = p;
+      this.camGoalPos = new THREE.Vector3(p.x + 3.2, Math.max(1.0, p.y + 1.4), p.z + 3.6);
+      this.camGoalFov = 40;
+      return true;
+    }
+    if (event.position) {
+      const p = new THREE.Vector3(event.position[0], Math.max(1.0, event.position[1]), event.position[2]);
+      this.camGoalTarget = p;
+      this.camGoalPos = new THREE.Vector3(p.x + 3.8, p.y + 2.1, p.z + 4.8);
+      this.camGoalFov = 42;
+      return true;
+    }
+    return false;
+  }
+
+  public inspectCharacterRig(charId: string): Record<string, unknown> | null {
+    const rig = this.characters.get(charId);
+    if (!rig) return null;
+    if (rig.moonmotor) {
+      const report = rig.moonmotor.inspect();
+      return {
+        id: charId,
+        name: rig.config.name,
+        engineMode: 'moonmotor',
+        sculptEditsCount: rig.config.sculptEdits?.length ?? 0,
+        report,
+      };
+    }
+    return {
+      id: charId,
+      name: rig.config.name,
+      engineMode: 'classic',
+      sculptEditsCount: rig.config.sculptEdits?.length ?? 0,
+      note: 'Personnage sur le moteur classique. Passez engineMode à "moonmotor" pour l’audit anatomique SDF/morph complet.',
+    };
+  }
+
+  public applyLiveSculptToCharacter(
+    charId: string,
+    edits: CharacterSculptStroke[]
+  ): { ok: boolean; appliedCount: number; affectedVertices: number } {
+    const rig = this.characters.get(charId);
+    if (!rig || !rig.moonmotor) {
+      return { ok: false, appliedCount: 0, affectedVertices: 0 };
+    }
+    const res = rig.moonmotor.applySculptEdits(edits);
+    return { ok: true, ...res };
+  }
+
+  public captureMultiAngleSnapshots(
+    targetId?: string,
+    angles: Array<'front' | 'three_quarter' | 'side_left' | 'side_right' | 'closeup_face' | 'back'> = [
+      'front',
+      'three_quarter',
+      'side_left',
+      'closeup_face',
+    ]
+  ): Array<{ angle: string; dataUrl: string }> {
+    const savedPos = this.camera.position.clone();
+    const savedTarget = this.controls.target.clone();
+    const savedFov = this.camera.fov;
+    const savedGoalPos = this.camGoalPos;
+    const savedGoalTarget = this.camGoalTarget;
+    const savedGoalFov = this.camGoalFov;
+
+    const results: Array<{ angle: string; dataUrl: string }> = [];
+    const targetCharId =
+      targetId && this.characters.has(targetId)
+        ? targetId
+        : this.characters.keys().next().value;
+
+    for (const angle of angles) {
+      if (targetCharId) {
+        if (angle === 'closeup_face') {
+          this.focusCharacterPart(targetCharId, 'face', 'three_quarter', true);
+        } else {
+          this.focusCharacterPart(targetCharId, 'full', angle, true);
+        }
+      }
+      this.renderer.render(this.scene, this.camera);
+      results.push({ angle, dataUrl: this.capturePng() });
+    }
+
+    // Restore original camera state cleanly
+    this.camera.position.copy(savedPos);
+    this.controls.target.copy(savedTarget);
+    this.camera.fov = savedFov;
+    this.camera.updateProjectionMatrix();
+    this.controls.update();
+    this.camGoalPos = savedGoalPos;
+    this.camGoalTarget = savedGoalTarget;
+    this.camGoalFov = savedGoalFov;
+    this.renderer.render(this.scene, this.camera);
+    return results;
   }
 
   public captureThumbnail(titleText?: string): string {
@@ -1767,6 +2006,7 @@ export class StudioEngine {
     const blinking = blinkCycle > 4.04;
 
     let activeMouthOpenness = 0;
+    let activeViseme: MouthViseme = 'rest';
     if (isSpeaker) {
       const subForChar = activeSub?.speakerId === cfg.id ? activeSub : undefined;
       const viseme = computeMouthViseme({
@@ -1780,6 +2020,7 @@ export class StudioEngine {
         loudAction: resolved.animation === 'talk_loud',
         phaseOffset: rig.phaseOffset,
       });
+      activeViseme = viseme;
       const eyesTex = rig.getEyesOnlyTexture(resolved.expression, blinking);
       if (rig.faceMaterial.map !== eyesTex) rig.faceMaterial.map = eyesTex;
       const mouthTex = rig.getMouthTexture(viseme);
@@ -2462,6 +2703,52 @@ export class StudioEngine {
 
     const bodyLam = 10.5;
     const headLam = 12.5;
+    if (rig.moonmotor) {
+      const mm = rig.moonmotor;
+      const blinkAmt = blinking ? 1.0 : 0.0;
+      const gazeX = Math.sin(t * 0.68 + rig.phaseOffset * 2.1) * 0.25;
+      const gazeY = Math.sin(t * 0.43 + rig.phaseOffset * 1.4) * 0.12;
+      const talkAmt = isSpeaker ? Math.min(1, 0.72 + this.audioEnergy * 0.45) : 0;
+      mm.setFacial(resolved.expression, activeViseme, talkAmt, blinkAmt, gazeX, gazeY, cfg.facialTargets);
+
+      // Drive Moonmotor skeleton bones directly so walks, talks, waves, dances, and idle breathe naturally
+      const dampBone = (
+        name: string,
+        dx: number,
+        dy: number,
+        dz: number,
+        lam = bodyLam
+      ) => {
+        const bone = mm.built.rig.bonesByName.get(name);
+        const base = mm.baseBonesRot.get(name);
+        if (!bone || !base) return;
+        bone.rotation.x = THREE.MathUtils.damp(bone.rotation.x, base.x + dx, lam, dt);
+        bone.rotation.y = THREE.MathUtils.damp(bone.rotation.y, base.y + dy, lam, dt);
+        bone.rotation.z = THREE.MathUtils.damp(bone.rotation.z, base.z + dz, lam, dt);
+      };
+
+      const hips = mm.built.rig.bonesByName.get('Hips');
+      if (hips) {
+        const scaledBounce = bodyY * 0.35;
+        hips.position.y = THREE.MathUtils.damp(hips.position.y, mm.baseHipsY + scaledBounce, bodyLam, dt);
+      }
+      dampBone('Spine', bodyTiltX * 0.45, bodyTwistY * 0.5, 0, bodyLam);
+      dampBone('Spine1', bodyTiltX * 0.35, bodyTwistY * 0.35, Math.sin(t * 1.6 + rig.phaseOffset) * 0.012, bodyLam);
+      dampBone('Spine2', bodyTiltX * 0.2, bodyTwistY * 0.2, 0, bodyLam);
+      dampBone('Neck', headX * 0.32, headY * 0.32, headZ * 0.35, headLam);
+      dampBone('Head', headX * 0.68, headY * 0.68, headZ * 0.65, headLam);
+      // Natural arms lowered along torso with animation overrides
+      dampBone('LeftArm', lArmX * 0.72, 0, mm.restArmDownZ + lArmZ * 0.45, bodyLam);
+      dampBone('LeftForeArm', Math.min(0, lArmX * 0.42 - 0.14), 0, 0.08, bodyLam);
+      dampBone('RightArm', rArmX * 0.72, 0, -mm.restArmDownZ - rArmZ * 0.45, bodyLam);
+      dampBone('RightForeArm', Math.min(0, rArmX * 0.42 - 0.14), 0, -0.08, bodyLam);
+      // Legs
+      dampBone('LeftUpLeg', lLegX * 0.85, 0, 0, bodyLam);
+      dampBone('LeftLeg', Math.max(0, -lLegX * 0.55), 0, 0, bodyLam);
+      dampBone('RightUpLeg', rLegX * 0.85, 0, 0, bodyLam);
+      dampBone('RightLeg', Math.max(0, -rLegX * 0.55), 0, 0, bodyLam);
+      return;
+    }
     rig.bodyPivot.position.y = THREE.MathUtils.damp(rig.bodyPivot.position.y, bodyY, bodyLam, dt);
     rig.bodyPivot.rotation.x = THREE.MathUtils.damp(rig.bodyPivot.rotation.x, bodyTiltX, bodyLam, dt);
     rig.bodyPivot.rotation.y = THREE.MathUtils.damp(rig.bodyPivot.rotation.y, bodyTwistY, bodyLam, dt);

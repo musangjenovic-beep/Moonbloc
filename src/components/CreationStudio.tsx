@@ -1335,6 +1335,81 @@ export function CreationStudio({
               <ColorField label="Chaussures" value={charDraft.shoeColor} palette={SHOE_PALETTE} onChange={(c) => updateChar({ shoeColor: c })} />
             </div>
 
+            <div className="space-y-2 border-t border-white/10 pt-2.5">
+              <div className="flex items-center justify-between">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                  Moteur 3D &amp; Sculpture
+                </div>
+                <span className="text-[10px] text-white/50">
+                  {(charDraft.sculptEdits?.length ?? 0)} retouche(s)
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => updateChar({ engineMode: 'moonmotor' })}
+                  className={`rounded-md border px-2 py-1 text-[10px] font-semibold cursor-pointer ${
+                    (charDraft.engineMode ?? 'moonmotor') === 'moonmotor'
+                      ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200'
+                      : 'border-white/12 bg-white/5 text-white/65 hover:bg-white/10'
+                  }`}
+                >
+                  Moonmotor (Pro)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => updateChar({ engineMode: 'classic' })}
+                  className={`rounded-md border px-2 py-1 text-[10px] font-semibold cursor-pointer ${
+                    charDraft.engineMode === 'classic'
+                      ? 'border-amber-400/60 bg-amber-500/20 text-amber-200'
+                      : 'border-white/12 bg-white/5 text-white/65 hover:bg-white/10'
+                  }`}
+                >
+                  Classique
+                </button>
+              </div>
+              <div className="grid grid-cols-3 gap-1">
+                {[
+                  { label: 'Affiner nez', part: 'nose', brush: 'pinch', pos: [0, 0.02, 0.92] as [number, number, number], radius: 0.3, strength: 0.3 },
+                  { label: 'Mâchoire', part: 'jaw', brush: 'carve', pos: [0.58, -0.52, 0.34] as [number, number, number], radius: 0.42, strength: 0.26 },
+                  { label: 'Joues +', part: 'cheeks', brush: 'inflate', pos: [0.62, -0.05, 0.65] as [number, number, number], radius: 0.42, strength: 0.24 },
+                  { label: 'Lèvres +', part: 'mouth', brush: 'inflate', pos: [0, -0.34, 0.88] as [number, number, number], radius: 0.26, strength: 0.25 },
+                  { label: 'Lisser', part: 'face', brush: 'smooth', pos: [0, 0.05, 0.85] as [number, number, number], radius: 1.0, strength: 0.48 },
+                  { label: 'Reset sculpt', part: 'reset', brush: 'smooth', pos: [0, 0, 0] as [number, number, number], radius: 0.5, strength: 0.2 },
+                ].map((act) => (
+                  <button
+                    key={act.label}
+                    type="button"
+                    onClick={() => {
+                      if (act.part === 'reset') {
+                        updateChar({ sculptEdits: [] });
+                        return;
+                      }
+                      const nextStroke = {
+                        id: `sc_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+                        part: act.part,
+                        brush: act.brush as 'pinch' | 'carve' | 'inflate' | 'smooth',
+                        pos: act.pos,
+                        radius: act.radius,
+                        strength: act.strength,
+                        falloff: 'smooth' as const,
+                        symmetryX: true,
+                        normalized: true,
+                        label: act.label,
+                      };
+                      updateChar({
+                        engineMode: 'moonmotor',
+                        sculptEdits: [...(charDraft.sculptEdits ?? []), nextStroke],
+                      });
+                    }}
+                    className="rounded-md border border-white/12 bg-white/5 px-1.5 py-1 text-[10px] text-white/80 hover:border-sky-400/50 hover:bg-sky-500/15 hover:text-sky-200 cursor-pointer"
+                  >
+                    {act.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <div className="space-y-2.5 border-t border-white/10 pt-2.5">
               <div className="flex items-center justify-between">
                 <div className="text-[10px] font-bold uppercase tracking-wider text-sky-300">

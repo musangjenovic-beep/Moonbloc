@@ -269,3 +269,106 @@ test('local stdio MCP server rejects project paths outside the workspace', async
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('MCP 0.3.0 supports Moonmotor, mttc sculpting, live camera follow activity, and viewer feedback', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'moonbloc-ext-sculpt-'));
+  const client = startClient({
+    MOONBLOC_WORKSPACE: tmpDir,
+    MOONBLOC_PROJECT_FILE: 'sculpt-demo.moonbloc.json',
+  });
+  try {
+    const tools = await client.send({ jsonrpc: '2.0', id: 1, method: 'tools/list' });
+    const toolNames = new Set(tools.result.tools.map((t) => t.name));
+    for (const required of [
+      'character_set_engine_mode', 'character_set_morph', 'character_set_facial_targets',
+      'character_inspect_request', 'sculpt_character_part', 'sculpt_apply_brush',
+      'sculpt_smooth_character', 'sculpt_create_mesh', 'sculpt_reset', 'sculpt_get_state',
+      'camera_focus_part', 'camera_follow_ai_toggle', 'studio_capture_angles',
+      'studio_get_angle_images', 'viewer_read_feedback', 'viewer_resolve_feedback',
+      'studio_get_activity', 'studio_set_viewer_mode',
+    ]) {
+      assert.ok(toolNames.has(required), `Missing v0.3.0 tool: ${required}`);
+    }
+
+    await client.send({
+      jsonrpc: '2.0', id: 2, method: 'tools/call',
+      params: { name: 'create_project', arguments: { title: 'Test Sculpt', format: '9:16' } },
+    });
+    const chRes = await client.send({
+      jsonrpc: '2.0', id: 3, method: 'tools/call',
+      params: { name: 'add_character', arguments: { name: 'Malik', hairStyle: 'curly_afro' } },
+    });
+    const charId = chRes.result.structuredContent.character.id;
+
+    const eng = await client.send({
+      jsonrpc: '2.0', id: 4, method: 'tools/call',
+      params: { name: 'character_set_engine_mode', arguments: { characterId: charId, engineMode: 'moonmotor' } },
+    });
+    assert.equal(eng.result.structuredContent.engineMode, 'moonmotor');
+
+    const morph = await client.send({
+      jsonrpc: '2.0', id: 5, method: 'tools/call',
+      params: { name: 'character_set_morph', arguments: { characterId: charId, morph: { noseSize: 0.9, jawWidth: 1.1 } } },
+    });
+    assert.equal(morph.result.structuredContent.focusPart, 'nose');
+
+    const fac = await client.send({
+      jsonrpc: '2.0', id: 6, method: 'tools/call',
+      params: { name: 'character_set_facial_targets', arguments: { characterId: charId, targets: { mouthSmile: 0.8, viseme_A: 0.4 } } },
+    });
+    assert.equal(fac.result.structuredContent.facialTargets.mouthSmile, 0.8);
+
+    const sc = await client.send({
+      jsonrpc: '2.0', id: 7, method: 'tools/call',
+      params: { name: 'sculpt_character_part', arguments: { characterId: charId, part: 'nose', brush: 'pinch', strength: 0.3 } },
+    });
+    assert.equal(sc.result.structuredContent.totalEdits, 1);
+    assert.ok(fs.existsSync(path.join(tmpDir, '.moonbloc-activity.json')));
+
+    const act = await client.send({
+      jsonrpc: '2.0', id: 8, method: 'tools/call',
+      params: { name: 'studio_get_activity', arguments: {} },
+    });
+    assert.equal(act.result.structuredContent.activity.focusPart, 'nose');
+
+    const mesh = await client.send({
+      jsonrpc: '2.0', id: 9, method: 'tools/call',
+      params: { name: 'sculpt_create_mesh', arguments: { preset: 'bust', materialPreset: 'marble', resolution: 'high', smoothIterations: 6 } },
+    });
+    assert.equal(mesh.result.structuredContent.object.sculptRecipe.materialPreset, 'marble');
+
+    const state = await client.send({
+      jsonrpc: '2.0', id: 10, method: 'tools/call',
+      params: { name: 'sculpt_get_state', arguments: { characterId: charId } },
+    });
+    assert.equal(state.result.structuredContent.sculptedObjects.length, 1);
+
+    const rst = await client.send({
+      jsonrpc: '2.0', id: 11, method: 'tools/call',
+      params: { name: 'sculpt_reset', arguments: { characterId: charId } },
+    });
+    assert.equal(rst.result.structuredContent.remaining, 0);
+
+    // Human viewer feedback roundtrip
+    fs.writeFileSync(
+      path.join(tmpDir, '.moonbloc-feedback.json'),
+      JSON.stringify([{ id: 'fb1', text: 'Affine la mâchoire', status: 'pending', createdAt: Date.now() }], null, 2),
+      'utf8'
+    );
+    const fb = await client.send({
+      jsonrpc: '2.0', id: 12, method: 'tools/call',
+      params: { name: 'viewer_read_feedback', arguments: { pendingOnly: true } },
+    });
+    assert.equal(fb.result.structuredContent.count, 1);
+
+    const resv = await client.send({
+      jsonrpc: '2.0', id: 13, method: 'tools/call',
+      params: { name: 'viewer_resolve_feedback', arguments: { id: 'fb1', clearResolved: true } },
+    });
+    assert.equal(resv.result.structuredContent.remaining, 0);
+  } finally {
+    await client.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+

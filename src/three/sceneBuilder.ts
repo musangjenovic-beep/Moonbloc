@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import type { CustomAssetPart, SceneObject, ScenePresetId } from '../types/studio';
 import { buildRealisticPalmTree, buildRealisticShadeTree, type EnvironmentRig } from './models';
+import { buildSculptedMeshFromRecipe, type SculptRecipe } from './sculpt';
 import {
   createBarkBumpTexture,
   createBarkTexture,
@@ -1305,6 +1306,34 @@ export function createSceneObjectRig(obj: SceneObject): SceneObjectRig {
       break;
     }
     case 'custom_asset': {
+      if (obj.sculptRecipe && obj.sculptRecipe.primitives?.length > 0) {
+        const sr = obj.sculptRecipe;
+        const sculpted = buildSculptedMeshFromRecipe(sr as unknown as SculptRecipe, {
+          resolution: sr.resolution ?? 'balanced',
+          materialPreset: sr.materialPreset ?? 'greyClay',
+          color: obj.color || undefined,
+          smoothIterations: sr.smoothIterations ?? 4,
+          targetHeight: sr.targetHeight ?? 1.8,
+          groundToZero: true,
+          extraStrokes: sr.extraStrokes,
+        });
+        disposables.push(sculpted.mesh.geometry);
+        if (Array.isArray(sculpted.mesh.material)) {
+          disposables.push(...sculpted.mesh.material);
+        } else {
+          disposables.push(sculpted.mesh.material);
+        }
+        sculpted.mesh.geometry.computeBoundingBox();
+        const sb = sculpted.mesh.geometry.boundingBox;
+        if (sb) {
+          const sx = Math.max(0.4, (sb.max.x - sb.min.x) * 0.55);
+          const sz = Math.max(0.4, (sb.max.z - sb.min.z) * 0.55);
+          hitRadius = Math.max(0.55, Math.hypot(sx, sz));
+          hitHeight = Math.max(0.7, sb.max.y - sb.min.y);
+        }
+        root.add(sculpted.mesh);
+        break;
+      }
       const built = buildCustomPartsGroup(obj.customParts || [], disposables);
       hitRadius = built.radius;
       hitHeight = built.height;

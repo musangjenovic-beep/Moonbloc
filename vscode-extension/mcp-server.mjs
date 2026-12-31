@@ -248,6 +248,74 @@ function writeProject(project) {
   return next;
 }
 
+function getWorkspaceSidecarPath(filename) {
+  return path.join(path.dirname(getProjectPath()), filename);
+}
+
+function emitActivity(activity) {
+  try {
+    const outPath = getWorkspaceSidecarPath('.moonbloc-activity.json');
+    const payload = {
+      id: `act_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      timestamp: Date.now(),
+      ...activity,
+    };
+    fs.mkdirSync(path.dirname(outPath), { recursive: true });
+    fs.writeFileSync(outPath, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
+    return payload;
+  } catch {
+    return null;
+  }
+}
+
+function sendViewerCommand(command) {
+  const outPath = getWorkspaceSidecarPath('.moonbloc-command-request.json');
+  const payload = {
+    requestId: `cmd_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    timestamp: Date.now(),
+    ...command,
+  };
+  fs.mkdirSync(path.dirname(outPath), { recursive: true });
+  fs.writeFileSync(outPath, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
+  return payload;
+}
+
+const SCULPT_BRUSHES = [
+  'draw', 'clay', 'carve', 'crease', 'inflate', 'smooth', 'pinch', 'flatten', 'scrape', 'fill', 'grab', 'snake', 'twist', 'mask',
+];
+const FOCUS_PARTS = [
+  'full', 'head', 'face', 'eyes', 'nose', 'mouth', 'ears', 'hair', 'torso', 'hands', 'legs', 'feet', 'prop',
+];
+const FOCUS_ANGLES = ['front', 'three_quarter', 'side_left', 'side_right', 'back'];
+const SCULPT_RESOLUTIONS = ['fast', 'balanced', 'high', 'ultra'];
+const SCULPT_MATERIALS = ['chavant', 'greyClay', 'skin', 'plaster', 'bronze', 'marble', 'obsidian', 'normals'];
+
+const PART_LOCAL_ANCHORS = {
+  nose: [0, 0.02, 0.92],
+  mouth: [0, -0.34, 0.88],
+  chin: [0, -0.78, 0.72],
+  jaw: [0.58, -0.52, 0.34],
+  cheeks: [0.62, -0.05, 0.65],
+  eyes: [0.42, 0.28, 0.78],
+  forehead: [0, 0.64, 0.68],
+  ears: [0.96, 0.08, -0.06],
+  head: [0, 0.2, 0.2],
+  face: [0, 0.05, 0.85],
+  hair: [0, 0.85, 0.0],
+  torso: [0, 0.36, 0.22],
+  hands: [0.85, -0.1, 0.1],
+  legs: [0.22, -0.52, 0.08],
+  feet: [0.22, -0.92, 0.2],
+  full: [0, 0.0, 0.0],
+};
+
+function findCharacter(project, charId) {
+  const list = Array.isArray(project.characters) ? project.characters : [];
+  const ch = charId ? list.find((c) => c.id === charId || c.name === charId) : list[0];
+  if (!ch) throw new Error(`Personnage « ${charId || ''} » introuvable.`);
+  return ch;
+}
+
 function findScene(project, sceneId) {
   const scenes = Array.isArray(project.scenes) ? project.scenes : [];
   if (scenes.length === 0) throw new Error('Le projet ne contient aucune scène.');
@@ -784,6 +852,273 @@ const TOOLS = [
     description: 'Récupérer la dernière capture PNG (.moonbloc-preview.png) envoyée par l’aperçu VS Code pour inspecter visuellement le rendu.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
+  // --- Moonmotor Character Anatomy, Engine Mode & Facial Morph Targets ---
+  {
+    name: 'character_set_engine_mode',
+    description: 'Basculer un personnage entre le moteur anatomique avancé "moonmotor" (tête SDF, vraies dents/langue/lèvres, 30 os de doigts, 21 morph targets, sculpture mttc) et "classic".',
+    inputSchema: {
+      type: 'object',
+      required: ['characterId', 'engineMode'],
+      properties: {
+        characterId: { type: 'string' },
+        engineMode: { type: 'string', enum: ['moonmotor', 'classic'] },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'character_set_morph',
+    description: 'Ajuster précisément la morphologie anatomique d’un personnage (corps, crâne, yeux, sourcils, oreilles, nez, mâchoire, lèvres, pilosité, cou, épaules, taille, hanches, jambes) avec suivi caméra temps réel.',
+    inputSchema: {
+      type: 'object',
+      required: ['characterId', 'morph'],
+      properties: {
+        characterId: { type: 'string' },
+        focusPart: { type: 'string', enum: FOCUS_PARTS },
+        morph: {
+          type: 'object',
+          properties: {
+            bodyBuild: { type: 'string', enum: ['auto', 'pixar', 'slim_tall', 'athletic', 'slender', 'curvy', 'broad', 'average'] },
+            headShape: { type: 'string', enum: ['oval', 'round', 'angular', 'heart'] },
+            eyeSize: { type: 'number', minimum: 0.7, maximum: 1.4 },
+            eyeColor: { type: 'string' },
+            browThickness: { type: 'number', minimum: 0.5, maximum: 1.6 },
+            earSize: { type: 'number', minimum: 0.65, maximum: 1.6 },
+            noseSize: { type: 'number', minimum: 0.7, maximum: 1.5 },
+            noseShape: { type: 'string', enum: ['button', 'straight', 'wide'] },
+            jawWidth: { type: 'number', minimum: 0.7, maximum: 1.35 },
+            lipFullness: { type: 'number', minimum: 0.7, maximum: 1.5 },
+            facialHair: { type: 'string', enum: ['none', 'stubble', 'mustache', 'beard_trim'] },
+            skinDetail: { type: 'string', enum: ['none', 'freckles', 'beauty_mark'] },
+            shoulderWidth: { type: 'number', minimum: 0.75, maximum: 1.35 },
+            waistRatio: { type: 'number', minimum: 0.7, maximum: 1.3 },
+            hipWidth: { type: 'number', minimum: 0.75, maximum: 1.35 },
+            legLength: { type: 'number', minimum: 0.8, maximum: 1.25 },
+            neckLength: { type: 'number', minimum: 0.75, maximum: 1.3 },
+          },
+          additionalProperties: false,
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'character_set_facial_targets',
+    description: 'Piloter directement les 21 morph targets faciaux et 10 visèmes Moonmotor (ex: jawOpen, mouthSmile, browUp, browFurrow, cheekPuff, viseme_A/E/I/O/U/F/V/M/P/B).',
+    inputSchema: {
+      type: 'object',
+      required: ['characterId', 'targets'],
+      properties: {
+        characterId: { type: 'string' },
+        targets: { type: 'object', additionalProperties: { type: 'number', minimum: 0, maximum: 1 } },
+        resetOthers: { type: 'boolean' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'character_inspect_request',
+    description: 'Lancer l’audit complet Moonmotor InspectionEngine (topologie, normales, proportions, squelette, visèmes, cheveux) et lire le dernier rapport.',
+    inputSchema: {
+      type: 'object',
+      required: ['characterId'],
+      properties: {
+        characterId: { type: 'string' },
+        readOnly: { type: 'boolean' },
+      },
+      additionalProperties: false,
+    },
+  },
+  // --- mttc Enhanced SDF + Brush Sculpting Domain ---
+  {
+    name: 'sculpt_character_part',
+    description: 'Sculpter directement une partie précise d’un personnage Moonmotor (nose, jaw, cheeks, ears, mouth, eyes, forehead, chin, torso, legs, hands) avec symétrie X. La caméra VS Code zoome automatiquement en temps réel sur la zone sculptée.',
+    inputSchema: {
+      type: 'object',
+      required: ['characterId', 'part', 'brush'],
+      properties: {
+        characterId: { type: 'string' },
+        part: { type: 'string', enum: ['nose', 'mouth', 'chin', 'jaw', 'cheeks', 'eyes', 'forehead', 'ears', 'head', 'face', 'hair', 'torso', 'hands', 'legs', 'feet'] },
+        brush: { type: 'string', enum: SCULPT_BRUSHES },
+        radius: { type: 'number', minimum: 0.05, maximum: 1.5 },
+        strength: { type: 'number', minimum: 0.02, maximum: 1.8 },
+        falloff: { type: 'string', enum: ['smooth', 'sharp', 'flat'] },
+        symmetryX: { type: 'boolean' },
+        invert: { type: 'boolean' },
+        delta: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3 },
+        label: { type: 'string' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'sculpt_apply_brush',
+    description: 'Appliquer un coup de pinceau libre haute précision (mttc) à des coordonnées exactes [x, y, z] sur la tête ou le corps d’un personnage.',
+    inputSchema: {
+      type: 'object',
+      required: ['characterId', 'brush', 'pos'],
+      properties: {
+        characterId: { type: 'string' },
+        part: { type: 'string' },
+        brush: { type: 'string', enum: SCULPT_BRUSHES },
+        pos: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3 },
+        normal: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3 },
+        delta: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3 },
+        radius: { type: 'number', minimum: 0.02, maximum: 1.5 },
+        strength: { type: 'number', minimum: 0.02, maximum: 2.0 },
+        falloff: { type: 'string', enum: ['smooth', 'sharp', 'flat'] },
+        symmetryX: { type: 'boolean' },
+        invert: { type: 'boolean' },
+        normalized: { type: 'boolean' },
+        label: { type: 'string' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'sculpt_smooth_character',
+    description: 'Appliquer un lissage volumétrique Taubin sur la tête ou le corps d’un personnage pour éliminer toute aspérité sans perdre les reliefs anatomiques.',
+    inputSchema: {
+      type: 'object',
+      required: ['characterId'],
+      properties: {
+        characterId: { type: 'string' },
+        part: { type: 'string', enum: ['head', 'face', 'nose', 'jaw', 'torso', 'full'] },
+        strength: { type: 'number', minimum: 0.1, maximum: 1.5 },
+        radius: { type: 'number', minimum: 0.2, maximum: 1.8 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'sculpt_create_mesh',
+    description: 'Créer ou mettre à jour un objet 3D sculpté en SDF + Marching Cubes + lissage Taubin (buste, crâne, vase, rocher, colonne, couronne, ou primitives custom).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        objectId: { type: 'string' },
+        name: { type: 'string' },
+        preset: { type: 'string', enum: ['bust', 'skull', 'vase', 'rock', 'pillar', 'crown', 'custom'] },
+        materialPreset: { type: 'string', enum: SCULPT_MATERIALS },
+        resolution: { type: 'string', enum: SCULPT_RESOLUTIONS },
+        smoothIterations: { type: 'integer', minimum: 0, maximum: 16 },
+        targetHeight: { type: 'number', minimum: 0.2, maximum: 6.0 },
+        color: { type: 'string' },
+        x: { type: 'number' },
+        y: { type: 'number' },
+        z: { type: 'number' },
+        rotationY: { type: 'number' },
+        scale: { type: 'number', minimum: 0.2, maximum: 4.0 },
+        primitives: { type: 'array', items: { type: 'object' } },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'sculpt_reset',
+    description: 'Réinitialiser (effacer) les coups de sculpture d’un personnage (tout ou uniquement une zone).',
+    inputSchema: {
+      type: 'object',
+      required: ['characterId'],
+      properties: {
+        characterId: { type: 'string' },
+        part: { type: 'string' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'sculpt_get_state',
+    description: 'Consulter l’historique de sculpture des personnages et tous les objets SDF sculptés de la scène.',
+    inputSchema: {
+      type: 'object',
+      properties: { characterId: { type: 'string' } },
+      additionalProperties: false,
+    },
+  },
+  // --- Real-Time Camera Follow & Multi-Angle QA Domain ---
+  {
+    name: 'camera_focus_part',
+    description: 'Déplacer en douceur la caméra du lecteur VS Code vers une partie précise d’un personnage (nez, bouche, yeux, oreilles, visage, cheveux, mains, corps) sous l’angle choisi.',
+    inputSchema: {
+      type: 'object',
+      required: ['characterId'],
+      properties: {
+        characterId: { type: 'string' },
+        part: { type: 'string', enum: FOCUS_PARTS },
+        angle: { type: 'string', enum: FOCUS_ANGLES },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'camera_follow_ai_toggle',
+    description: 'Activer ou désactiver le suivi caméra automatique en temps réel lorsque l’IA modifie ou sculpte le projet.',
+    inputSchema: {
+      type: 'object',
+      required: ['enabled'],
+      properties: { enabled: { type: 'boolean' } },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'studio_capture_angles',
+    description: 'Demander au lecteur VS Code de capturer plusieurs angles PNG (front, three_quarter, side_left, side_right, closeup_face, back) pour une inspection visuelle rigoureuse.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        targetId: { type: 'string' },
+        time: { type: 'number', minimum: 0, maximum: 120 },
+        angles: {
+          type: 'array',
+          items: { type: 'string', enum: ['front', 'three_quarter', 'side_left', 'side_right', 'closeup_face', 'back'] },
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'studio_get_angle_images',
+    description: 'Récupérer les captures multi-angles (.moonbloc-angles/*.png) enregistrées par studio_capture_angles.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  // --- Human Feedback & Clean Viewer Domain ---
+  {
+    name: 'viewer_read_feedback',
+    description: 'Lire les demandes d’amélioration et commentaires écrits par l’utilisateur humain dans le lecteur vidéo VS Code (.moonbloc-feedback.json).',
+    inputSchema: {
+      type: 'object',
+      properties: { pendingOnly: { type: 'boolean' } },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'viewer_resolve_feedback',
+    description: 'Marquer une note utilisateur comme traitée/résolue (ou vider les notes résolues).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        clearResolved: { type: 'boolean' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'studio_get_activity',
+    description: 'Lire la dernière action IA en cours affichée dans le lecteur VS Code.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'studio_set_viewer_mode',
+    description: 'Basculer le Webview VS Code entre le mode Lecteur Vidéo épuré (true) et le Studio complet (false).',
+    inputSchema: {
+      type: 'object',
+      required: ['enabled'],
+      properties: { enabled: { type: 'boolean' } },
+      additionalProperties: false,
+    },
+  },
 ];
 
 function executeTool(name, args = {}) {
@@ -1025,6 +1360,7 @@ function executeTool(name, args = {}) {
       shoeColor: isHex(args.shoeColor) ? args.shoeColor : '#F8FAFC',
       animation: ANIMATIONS.includes(args.animation) ? args.animation : 'idle',
       expression: EXPRESSIONS.includes(args.expression) ? args.expression : 'happy',
+      engineMode: args.engineMode === 'classic' ? 'classic' : 'moonmotor',
       actionClips: [],
     };
     const scenes = (project.scenes || []).map((scene) => ({
@@ -1038,7 +1374,14 @@ function executeTool(name, args = {}) {
       },
     }));
     writeProject({ ...project, characters: [...characters, ch], scenes });
-    return okResult({ character: ch });
+    const act = emitActivity({
+      action: 'add_character',
+      label: `Création de ${ch.name} (Moonmotor)`,
+      targetType: 'character',
+      targetId: ch.id,
+      focusPart: 'full',
+    });
+    return okResult({ character: ch, activity: act });
   }
 
   if (name === 'update_character') {
@@ -1104,7 +1447,14 @@ function executeTool(name, args = {}) {
       characters: characters.map((c, i) => (i === idx ? nextChar : c)),
       scenes: nextScenes,
     });
-    return okResult({ character: nextChar, updatedSceneId: args.sceneId || null });
+    const act = emitActivity({
+      action: 'update_character',
+      label: `Mise à jour de ${nextChar.name || nextChar.id}`,
+      targetType: 'character',
+      targetId: nextChar.id,
+      focusPart: args.hairStyle || args.hairColor || args.hat || args.glasses ? 'head' : 'full',
+    });
+    return okResult({ character: nextChar, updatedSceneId: args.sceneId || null, activity: act });
   }
 
   if (name === 'delete_character') {
@@ -1544,6 +1894,437 @@ function executeTool(name, args = {}) {
     return okResult({ deletedObjectId: args.objectId, objectCount: nextList.length });
   }
 
+  // --- Moonmotor Character Anatomy, Engine Mode & Facial Morph Targets ---
+  if (name === 'character_set_engine_mode') {
+    const ch = findCharacter(project, args.characterId);
+    ch.engineMode = args.engineMode === 'classic' ? 'classic' : 'moonmotor';
+    writeProject(project);
+    const act = emitActivity({
+      action: 'character_set_engine_mode',
+      label: `Moteur ${ch.engineMode} activé pour ${ch.name || ch.id}`,
+      targetType: 'character',
+      targetId: ch.id,
+      focusPart: 'full',
+    });
+    return okResult({ characterId: ch.id, name: ch.name, engineMode: ch.engineMode, activity: act });
+  }
+
+  if (name === 'character_set_morph') {
+    const ch = findCharacter(project, args.characterId);
+    ch.morph = { ...(ch.morph || {}), ...(args.morph || {}) };
+    writeProject(project);
+    const part =
+      args.focusPart ||
+      (args.morph?.noseSize !== undefined || args.morph?.noseShape !== undefined
+        ? 'nose'
+        : args.morph?.lipFullness !== undefined
+        ? 'mouth'
+        : args.morph?.earSize !== undefined
+        ? 'ears'
+        : args.morph?.eyeSize !== undefined || args.morph?.eyeColor !== undefined || args.morph?.browThickness !== undefined
+        ? 'eyes'
+        : args.morph?.jawWidth !== undefined || args.morph?.headShape !== undefined
+        ? 'face'
+        : 'full');
+    const act = emitActivity({
+      action: 'character_set_morph',
+      label: `Morphologie ajustée (${part}) sur ${ch.name || ch.id}`,
+      targetType: 'character',
+      targetId: ch.id,
+      focusPart: part,
+    });
+    return okResult({ characterId: ch.id, morph: ch.morph, focusPart: part, activity: act });
+  }
+
+  if (name === 'character_set_facial_targets') {
+    const ch = findCharacter(project, args.characterId);
+    const base = args.resetOthers ? {} : { ...(ch.facialTargets || {}) };
+    for (const [k, v] of Object.entries(args.targets || {})) {
+      if (typeof v === 'number' && Number.isFinite(v)) {
+        base[k] = Math.max(0, Math.min(1, v));
+      }
+    }
+    ch.facialTargets = base;
+    if (ch.engineMode !== 'moonmotor') ch.engineMode = 'moonmotor';
+    writeProject(project);
+    const act = emitActivity({
+      action: 'character_set_facial_targets',
+      label: `Expression faciale affinée sur ${ch.name || ch.id}`,
+      targetType: 'character',
+      targetId: ch.id,
+      focusPart: 'face',
+    });
+    return okResult({ characterId: ch.id, facialTargets: ch.facialTargets, activity: act });
+  }
+
+  if (name === 'character_inspect_request') {
+    const ch = findCharacter(project, args.characterId);
+    const reportPath = getWorkspaceSidecarPath('.moonbloc-inspect-report.json');
+    if (!args.readOnly) {
+      sendViewerCommand({ type: 'moonbloc:requestInspect', charId: ch.id });
+      emitActivity({
+        action: 'character_inspect',
+        label: `Audit anatomique de ${ch.name || ch.id}`,
+        targetType: 'character',
+        targetId: ch.id,
+        focusPart: 'face',
+      });
+    }
+    let lastReport = null;
+    if (fs.existsSync(reportPath)) {
+      try {
+        lastReport = JSON.parse(fs.readFileSync(reportPath, 'utf8'));
+      } catch {
+        lastReport = null;
+      }
+    }
+    return okResult({
+      characterId: ch.id,
+      requested: !args.readOnly,
+      engineMode: ch.engineMode || 'moonmotor',
+      lastReport,
+      note: 'Si l’aperçu VS Code est ouvert, le rapport est mis à jour en temps réel dans .moonbloc-inspect-report.json.',
+    });
+  }
+
+  // --- mttc Enhanced SDF + Brush Sculpting Domain ---
+  if (name === 'sculpt_character_part') {
+    const ch = findCharacter(project, args.characterId);
+    const part = String(args.part || 'face');
+    const brush = SCULPT_BRUSHES.includes(args.brush) ? args.brush : 'smooth';
+    const anchor = PART_LOCAL_ANCHORS[part] || PART_LOCAL_ANCHORS.face;
+    const stroke = {
+      id: `sc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      part,
+      brush,
+      pos: anchor,
+      delta: Array.isArray(args.delta) && args.delta.length === 3 ? args.delta : undefined,
+      radius: typeof args.radius === 'number' ? args.radius : part === 'nose' || part === 'mouth' || part === 'ears' ? 0.32 : 0.52,
+      strength: typeof args.strength === 'number' ? args.strength : 0.35,
+      falloff: args.falloff || 'smooth',
+      symmetryX: args.symmetryX !== false,
+      invert: Boolean(args.invert),
+      normalized: true,
+      label: args.label || `${brush} ${part}`,
+    };
+    ch.engineMode = 'moonmotor';
+    ch.sculptEdits = [...(Array.isArray(ch.sculptEdits) ? ch.sculptEdits : []), stroke];
+    writeProject(project);
+    const act = emitActivity({
+      action: 'sculpt_character_part',
+      label: `Sculpture (${brush}) · ${part} de ${ch.name || ch.id}`,
+      targetType: 'sculpt',
+      targetId: ch.id,
+      focusPart: FOCUS_PARTS.includes(part) ? part : 'face',
+    });
+    return okResult({
+      characterId: ch.id,
+      engineMode: ch.engineMode,
+      stroke,
+      totalEdits: ch.sculptEdits.length,
+      activity: act,
+    });
+  }
+
+  if (name === 'sculpt_apply_brush') {
+    const ch = findCharacter(project, args.characterId);
+    const brush = SCULPT_BRUSHES.includes(args.brush) ? args.brush : 'clay';
+    const part = typeof args.part === 'string' && args.part ? args.part : 'head';
+    const stroke = {
+      id: `sc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      part,
+      brush,
+      pos: args.pos,
+      normal: Array.isArray(args.normal) && args.normal.length === 3 ? args.normal : undefined,
+      delta: Array.isArray(args.delta) && args.delta.length === 3 ? args.delta : undefined,
+      radius: typeof args.radius === 'number' ? args.radius : 0.3,
+      strength: typeof args.strength === 'number' ? args.strength : 0.35,
+      falloff: args.falloff || 'smooth',
+      symmetryX: args.symmetryX !== false,
+      invert: Boolean(args.invert),
+      normalized: args.normalized !== false,
+      label: args.label || `${brush} @ ${part}`,
+    };
+    ch.engineMode = 'moonmotor';
+    ch.sculptEdits = [...(Array.isArray(ch.sculptEdits) ? ch.sculptEdits : []), stroke];
+    writeProject(project);
+    const act = emitActivity({
+      action: 'sculpt_apply_brush',
+      label: `Pinceau ${brush} · ${part} de ${ch.name || ch.id}`,
+      targetType: 'sculpt',
+      targetId: ch.id,
+      focusPart: FOCUS_PARTS.includes(part) ? part : 'face',
+    });
+    return okResult({ characterId: ch.id, stroke, totalEdits: ch.sculptEdits.length, activity: act });
+  }
+
+  if (name === 'sculpt_smooth_character') {
+    const ch = findCharacter(project, args.characterId);
+    const part = args.part || 'face';
+    const stroke = {
+      id: `sc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      part,
+      brush: 'smooth',
+      pos: PART_LOCAL_ANCHORS[part] || [0, 0, 0.4],
+      radius: typeof args.radius === 'number' ? args.radius : 1.05,
+      strength: typeof args.strength === 'number' ? args.strength : 0.55,
+      falloff: 'smooth',
+      symmetryX: true,
+      normalized: true,
+      label: `lissage ${part}`,
+    };
+    ch.engineMode = 'moonmotor';
+    ch.sculptEdits = [...(Array.isArray(ch.sculptEdits) ? ch.sculptEdits : []), stroke];
+    writeProject(project);
+    const act = emitActivity({
+      action: 'sculpt_smooth_character',
+      label: `Lissage (${part}) de ${ch.name || ch.id}`,
+      targetType: 'sculpt',
+      targetId: ch.id,
+      focusPart: FOCUS_PARTS.includes(part) ? part : 'face',
+    });
+    return okResult({ characterId: ch.id, stroke, totalEdits: ch.sculptEdits.length, activity: act });
+  }
+
+  if (name === 'sculpt_create_mesh') {
+    project.sceneObjects = Array.isArray(project.sceneObjects) ? project.sceneObjects : [];
+    const preset = args.preset || 'bust';
+    const defaultPrimitives = {
+      bust: [
+        { id: 'sh', shape: 'ellipsoid', op: 'union', blend: 0.09, pos: [0, 0.14, 0], size: [0.34, 0.18, 0.18] },
+        { id: 'nk', shape: 'taperedCapsule', op: 'union', blend: 0.07, from: [0, 0.2, -0.01], to: [0, 0.42, 0.01], r1: 0.095, r2: 0.082, size: [0.09, 0.22, 0.09] },
+        { id: 'hd', shape: 'ellipsoid', op: 'union', blend: 0.08, pos: [0, 0.6, -0.01], size: [0.155, 0.185, 0.175] },
+        { id: 'jw', shape: 'ellipsoid', op: 'union', blend: 0.08, pos: [0, 0.49, 0.055], size: [0.115, 0.11, 0.12] },
+        { id: 'ns', shape: 'taperedCapsule', op: 'union', blend: 0.035, from: [0, 0.6, 0.14], to: [0, 0.53, 0.185], r1: 0.022, r2: 0.028, size: [0.025, 0.07, 0.04] },
+        { id: 'ob', shape: 'ellipsoid', op: 'subtract', blend: 0.035, pos: [0.055, 0.605, 0.145], size: [0.036, 0.026, 0.032], mirrorX: true },
+      ],
+      skull: [
+        { id: 'cr', shape: 'ellipsoid', op: 'union', blend: 0.05, pos: [0, 0.24, -0.02], size: [0.17, 0.19, 0.195] },
+        { id: 'fc', shape: 'ellipsoid', op: 'union', blend: 0.06, pos: [0, 0.09, 0.07], size: [0.115, 0.12, 0.11] },
+        { id: 'eb', shape: 'ellipsoid', op: 'subtract', blend: 0.02, pos: [0.06, 0.17, 0.16], size: [0.042, 0.036, 0.045], mirrorX: true },
+        { id: 'ns', shape: 'cone', op: 'subtract', blend: 0.01, pos: [0, 0.11, 0.17], size: [0.026, 0.04, 0.04] },
+      ],
+      vase: [
+        { id: 'bs', shape: 'cylinder', op: 'union', blend: 0.04, pos: [0, 0.08, 0], size: [0.16, 0.08, 0.16] },
+        { id: 'bd', shape: 'ellipsoid', op: 'union', blend: 0.12, pos: [0, 0.36, 0], size: [0.24, 0.28, 0.24] },
+        { id: 'nk', shape: 'cylinder', op: 'union', blend: 0.09, pos: [0, 0.68, 0], size: [0.1, 0.16, 0.1] },
+        { id: 'rm', shape: 'torus', op: 'union', blend: 0.04, pos: [0, 0.82, 0], size: [0.11, 0.028, 0.11] },
+        { id: 'hl', shape: 'cylinder', op: 'subtract', blend: 0.02, pos: [0, 0.78, 0], size: [0.075, 0.2, 0.075] },
+      ],
+      rock: [
+        { id: 'r1', shape: 'ellipsoid', op: 'union', blend: 0.08, pos: [0, 0.22, 0], size: [0.42, 0.28, 0.36] },
+        { id: 'r2', shape: 'ellipsoid', op: 'union', blend: 0.12, pos: [0.24, 0.15, 0.12], size: [0.22, 0.18, 0.2] },
+      ],
+      pillar: [
+        { id: 'p1', shape: 'roundBox', op: 'union', blend: 0.02, pos: [0, 0.06, 0], size: [0.22, 0.06, 0.22], param: 0.015 },
+        { id: 'p2', shape: 'cylinder', op: 'union', blend: 0.04, pos: [0, 0.56, 0], size: [0.14, 0.46, 0.14] },
+        { id: 'p3', shape: 'roundBox', op: 'union', blend: 0.025, pos: [0, 1.06, 0], size: [0.22, 0.05, 0.22], param: 0.015 },
+      ],
+      crown: [
+        { id: 'c1', shape: 'torus', op: 'union', blend: 0.03, pos: [0, 0.08, 0], size: [0.22, 0.045, 0.22] },
+        { id: 'c2', shape: 'cone', op: 'union', blend: 0.02, pos: [0, 0.2, 0.21], size: [0.045, 0.11, 0.045] },
+        { id: 'c3', shape: 'cone', op: 'union', blend: 0.02, pos: [0.16, 0.19, 0.12], size: [0.04, 0.095, 0.04], mirrorX: true },
+      ],
+    };
+    const primitives =
+      preset === 'custom' && Array.isArray(args.primitives) && args.primitives.length > 0
+        ? args.primitives
+        : defaultPrimitives[preset] || defaultPrimitives.bust;
+
+    const sculptRecipe = {
+      title: args.name || `Sculpt ${preset}`,
+      resolution: SCULPT_RESOLUTIONS.includes(args.resolution) ? args.resolution : 'balanced',
+      materialPreset: SCULPT_MATERIALS.includes(args.materialPreset) ? args.materialPreset : 'greyClay',
+      smoothIterations: typeof args.smoothIterations === 'number' ? Math.max(0, Math.min(16, Math.round(args.smoothIterations))) : 5,
+      targetHeight: typeof args.targetHeight === 'number' ? args.targetHeight : 1.7,
+      primitives,
+      detail: preset === 'rock' ? { noiseAmplitude: 0.022, noiseFrequency: 5.5 } : undefined,
+    };
+
+    const existing = args.objectId ? project.sceneObjects.find((o) => o.id === args.objectId) : null;
+    let obj;
+    if (existing) {
+      existing.type = 'custom_asset';
+      existing.name = args.name || existing.name;
+      existing.sculptRecipe = sculptRecipe;
+      if (isHex(args.color)) existing.color = args.color;
+      if (typeof args.x === 'number') existing.x = args.x;
+      if (typeof args.y === 'number') existing.y = args.y;
+      if (typeof args.z === 'number') existing.z = args.z;
+      if (typeof args.rotationY === 'number') existing.rotationY = args.rotationY;
+      if (typeof args.scale === 'number') existing.scale = args.scale;
+      obj = existing;
+    } else {
+      obj = {
+        id: args.objectId || `sculpt-${Date.now()}`,
+        sceneId: project.scenes?.[0]?.id,
+        type: 'custom_asset',
+        name: sculptRecipe.title,
+        x: typeof args.x === 'number' ? args.x : 0,
+        y: typeof args.y === 'number' ? args.y : 0,
+        z: typeof args.z === 'number' ? args.z : 0,
+        rotationY: typeof args.rotationY === 'number' ? args.rotationY : 0,
+        scale: typeof args.scale === 'number' ? args.scale : 1,
+        color: isHex(args.color) ? args.color : '#c7cdd6',
+        sculptRecipe,
+      };
+      project.sceneObjects.push(obj);
+    }
+    writeProject(project);
+    const act = emitActivity({
+      action: 'sculpt_create_mesh',
+      label: `Objet SDF sculpté : ${obj.name}`,
+      targetType: 'object',
+      targetId: obj.id,
+      position: [obj.x, obj.y + 0.8, obj.z],
+    });
+    return okResult({ object: obj, activity: act });
+  }
+
+  if (name === 'sculpt_reset') {
+    const ch = findCharacter(project, args.characterId);
+    const before = Array.isArray(ch.sculptEdits) ? ch.sculptEdits.length : 0;
+    ch.sculptEdits = args.part
+      ? (ch.sculptEdits || []).filter((s) => s.part !== args.part)
+      : [];
+    writeProject(project);
+    const act = emitActivity({
+      action: 'sculpt_reset',
+      label: `Sculpture réinitialisée sur ${ch.name || ch.id}`,
+      targetType: 'sculpt',
+      targetId: ch.id,
+      focusPart: args.part && FOCUS_PARTS.includes(args.part) ? args.part : 'face',
+    });
+    return okResult({ characterId: ch.id, removed: before - ch.sculptEdits.length, remaining: ch.sculptEdits.length, activity: act });
+  }
+
+  if (name === 'sculpt_get_state') {
+    const chars = (project.characters || [])
+      .filter((c) => !args.characterId || c.id === args.characterId)
+      .map((c) => ({
+        id: c.id,
+        name: c.name,
+        engineMode: c.engineMode || 'moonmotor',
+        sculptEditsCount: Array.isArray(c.sculptEdits) ? c.sculptEdits.length : 0,
+        sculptEdits: c.sculptEdits || [],
+      }));
+    const sculptedObjects = (project.sceneObjects || [])
+      .filter((o) => Boolean(o.sculptRecipe))
+      .map((o) => ({ id: o.id, name: o.name, x: o.x, y: o.y, z: o.z, sculptRecipe: o.sculptRecipe }));
+    return okResult({ characters: chars, sculptedObjects });
+  }
+
+  // --- Real-Time Camera Follow & Multi-Angle QA Domain ---
+  if (name === 'camera_focus_part') {
+    const ch = findCharacter(project, args.characterId);
+    const part = FOCUS_PARTS.includes(args.part) ? args.part : 'face';
+    const angle = FOCUS_ANGLES.includes(args.angle) ? args.angle : 'three_quarter';
+    sendViewerCommand({ type: 'moonbloc:focusPart', charId: ch.id, part, angle });
+    const act = emitActivity({
+      action: 'camera_focus_part',
+      label: `Zoom IA sur ${part} de ${ch.name || ch.id}`,
+      targetType: 'character',
+      targetId: ch.id,
+      focusPart: part,
+    });
+    return okResult({ characterId: ch.id, part, angle, activity: act });
+  }
+
+  if (name === 'camera_follow_ai_toggle') {
+    const enabled = Boolean(args.enabled);
+    sendViewerCommand({ type: 'moonbloc:setFollowAi', enabled });
+    const act = emitActivity({
+      action: 'camera_follow_ai_toggle',
+      label: enabled ? 'Suivi caméra IA activé' : 'Caméra libre activée',
+      targetType: 'camera',
+    });
+    return okResult({ enabled, activity: act });
+  }
+
+  if (name === 'studio_capture_angles') {
+    const angles = Array.isArray(args.angles) && args.angles.length > 0
+      ? args.angles
+      : ['front', 'three_quarter', 'side_left', 'closeup_face'];
+    const cmd = sendViewerCommand({
+      type: 'moonbloc:requestMultiCapture',
+      targetId: args.targetId || undefined,
+      angles,
+      time: typeof args.time === 'number' ? args.time : undefined,
+    });
+    return okResult({
+      requested: true,
+      requestId: cmd.requestId,
+      angles,
+      note: 'Les captures sont enregistrées dans .moonbloc-angles/. Appelez studio_get_angle_images pour les visionner.',
+    });
+  }
+
+  if (name === 'studio_get_angle_images') {
+    const metaPath = getWorkspaceSidecarPath('.moonbloc-angles-meta.json');
+    if (!fs.existsSync(metaPath)) {
+      return okResult({ found: false, images: [], note: 'Aucune capture multi-angles trouvée. Appelez studio_capture_angles d’abord.' });
+    }
+    const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+    const dir = path.dirname(getProjectPath());
+    const content = [{ type: 'text', text: JSON.stringify({ found: true, targetId: meta.targetId, saved: meta.saved, timestamp: meta.timestamp }, null, 2) }];
+    for (const item of meta.saved || []) {
+      const full = path.join(dir, item.file);
+      if (fs.existsSync(full)) {
+        const data = fs.readFileSync(full).toString('base64');
+        content.push({ type: 'image', data, mimeType: 'image/png' });
+      }
+    }
+    return { isError: false, content };
+  }
+
+  // --- Human Feedback & Clean Viewer Domain ---
+  if (name === 'viewer_read_feedback') {
+    const fbPath = getWorkspaceSidecarPath('.moonbloc-feedback.json');
+    if (!fs.existsSync(fbPath)) {
+      return okResult({ notes: [], count: 0 });
+    }
+    const raw = JSON.parse(fs.readFileSync(fbPath, 'utf8'));
+    const list = Array.isArray(raw) ? raw : [];
+    const filtered = args.pendingOnly ? list.filter((n) => n.status === 'pending') : list;
+    return okResult({ notes: filtered, count: filtered.length });
+  }
+
+  if (name === 'viewer_resolve_feedback') {
+    const fbPath = getWorkspaceSidecarPath('.moonbloc-feedback.json');
+    if (!fs.existsSync(fbPath)) return okResult({ updated: 0, remaining: 0 });
+    const raw = JSON.parse(fs.readFileSync(fbPath, 'utf8'));
+    let list = Array.isArray(raw) ? raw : [];
+    let updated = 0;
+    if (args.id) {
+      list = list.map((n) => {
+        if (n.id === args.id && n.status !== 'resolved') {
+          updated++;
+          return { ...n, status: 'resolved' };
+        }
+        return n;
+      });
+    }
+    if (args.clearResolved) {
+      const before = list.length;
+      list = list.filter((n) => n.status !== 'resolved');
+      updated += before - list.length;
+    }
+    fs.writeFileSync(fbPath, `${JSON.stringify(list, null, 2)}\n`, 'utf8');
+    return okResult({ updated, remaining: list.length });
+  }
+
+  if (name === 'studio_get_activity') {
+    const actPath = getWorkspaceSidecarPath('.moonbloc-activity.json');
+    if (!fs.existsSync(actPath)) return okResult({ activity: null });
+    return okResult({ activity: JSON.parse(fs.readFileSync(actPath, 'utf8')) });
+  }
+
+  if (name === 'studio_set_viewer_mode') {
+    const enabled = Boolean(args.enabled);
+    sendViewerCommand({ type: 'moonbloc:setViewerMode', enabled });
+    return okResult({ viewerMode: enabled });
+  }
+
   throw new Error(`Outil MCP inconnu : « ${name} ».`);
 }
 
@@ -1579,7 +2360,7 @@ function handleMessage(msg) {
           result: {
             protocolVersion: negotiated,
             capabilities: { tools: { listChanged: false } },
-            serverInfo: { name: 'moonbloc-vscode-mcp', version: '0.2.0' },
+            serverInfo: { name: 'moonbloc-vscode-mcp', version: '0.3.0' },
           },
         });
         return;
